@@ -1,5 +1,7 @@
 # にほんご 회화 (개인용 PWA)
 
+**앱 주소: https://jeonghs1225-lang.github.io/nihongo-app/**
+
 빌드 없는 순수 HTML/JS 웹앱. 휴대폰 홈 화면에 앱처럼 설치할 수 있습니다.
 
 ## 파일
