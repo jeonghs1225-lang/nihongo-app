@@ -44,7 +44,7 @@ const ALL = LEVEL1.lessons;
 const DRILL_PAGE = 4;     // 바꿔 말하기 한 번에 보여줄 문장 수
 const DRILL_NEED = 4;     // 완료에 필요한 바꿔 말하기 OK 수
 const DONE_AT = 0.8;      // 학습량 80% 이상이면 완료
-const WRONG_AT = 0.5;     // 정확도 50% 이하면 오답 노트
+const WRONG_AT = 2 / 3;   // 정확도 67% 미만이면 오답 노트 (1번 틀리면 이후 2번 연속 맞혀야 빠짐)
 
 // 예문(대화는 줄 단위로 펼침) · 따라 말하기 · 바꿔 말하기를 같은 모양으로
 function lessonItems(l) {
@@ -86,7 +86,7 @@ function progressOf(l) {
 }
 function wrongItems(l) {
   const it = lessonItems(l);
-  return [...it.ex, ...it.follow, ...it.drills].filter(x => { const s = statOf(l.id, x.jp); return s.n > 0 && s.ok / s.n <= WRONG_AT; });
+  return [...it.ex, ...it.follow, ...it.drills].filter(x => { const s = statOf(l.id, x.jp); return s.n > 0 && s.ok / s.n < WRONG_AT - 1e-9; });
 }
 function afterProgress(lid) {
   const l = lessonOf(lid); if (!l) return;
@@ -189,10 +189,14 @@ function bindSentenceCards({ onGraded = null, root = main, lid = null, koMode = 
 
 async function attempt(target, btn, resultEl) {
   if (btn.classList.contains('listening')) { stopListening(); return null; }
+  // 침묵 감지로 채점이 막 끝난 순간에 "끝내기" 탭이 들어오면 새 녹음이 시작돼 결과가 지워지던 문제 방지
+  if (Date.now() - (Number(btn.dataset.doneAt) || 0) < 1200) return null;
   btn.classList.add('listening'); btn.textContent = '● 듣는 중… (다 말하면 탭)';
-  resultEl.innerHTML = '<div class="heard muted">…</div>';
+  const prev = resultEl.innerHTML;
+  if (prev) resultEl.style.opacity = '.4'; else resultEl.innerHTML = '<div class="heard muted">…</div>';
   try {
-    const { alternatives } = await hear({ lang: 'ja', onInterim: t => { resultEl.innerHTML = `<div class="heard muted">${escapeHTML(t)}</div>`; } });
+    const { alternatives } = await hear({ lang: 'ja', onInterim: t => { resultEl.style.opacity = ''; resultEl.innerHTML = `<div class="heard muted">${escapeHTML(t)}</div>`; } });
+    resultEl.style.opacity = '';
     if (!alternatives.length) { resultEl.innerHTML = '<div class="grade ng">잘 못 들었어요. 다시 말해 보세요.</div>'; return null; }
     const r = scoreAttempt(target, alternatives, S().threshold);
     resultEl.innerHTML = resultHTML(r);
@@ -201,6 +205,8 @@ async function attempt(target, btn, resultEl) {
     resultEl.innerHTML = `<div class="grade ng">${escapeHTML(e.message)}</div>`;
     return null;
   } finally {
+    resultEl.style.opacity = '';
+    btn.dataset.doneAt = Date.now();
     btn.classList.remove('listening'); btn.textContent = '🎤 말하기';
   }
 }
@@ -291,12 +297,12 @@ function lessonScreen(id, step) {
 
   if (step === 0) {
     koMode = 'play';
-    body = `<p class="guide">🔊를 누르면 발음과 함께 뜻이 나와요. 예문 아래 📌에 그 문장의 구문 분석이 있어요.</p>
+    body = `<div class="card words"><div class="small muted">이번 과의 한자 (탭하면 발음)</div>
+        <div class="chips">${lesson.kanji.map(([k, r, m]) => `<button class="chip kanji" data-say="${escapeHTML(r.split('/')[0])}"><b>${k}</b><small>${r} · ${m}</small></button>`).join('')}</div></div>
+      <p class="guide">🔊를 누르면 발음과 함께 뜻이 나와요. 예문 아래 📌에 그 문장의 구문 분석이 있어요.</p>
       ${lesson.examples.map(exampleBlock).join('')}
-      <details class="card"><summary><b>이번 과 핵심 정리</b></summary>
-        ${lesson.points.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${rubyInHTML(t)}</p>`).join('')}</details>
-      <h3>이번 과의 한자</h3>
-      <div class="chips">${lesson.kanji.map(([k, r, m]) => `<button class="chip kanji" data-say="${escapeHTML(r.split('/')[0])}"><b>${k}</b><small>${r} · ${m}</small></button>`).join('')}</div>`;
+      <div class="card"><h3>이번 과 핵심 정리</h3>
+        ${lesson.points.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${rubyInHTML(t)}</p>`).join('')}</div>`;
   } else if (step === 1) {
     koMode = 'grade';
     body = `<p class="guide">예문과 다른 새 문장이에요. 🔊로 듣고 🎤로 따라 말하세요. 뜻은 말하고 나면 보여요. 중간에 잠깐 쉬어도 괜찮아요.</p>
@@ -316,9 +322,9 @@ function lessonScreen(id, step) {
     const accText = x => { const s = statOf(id, x.jp); return `정확도 ${s.ok}/${s.n} (${Math.round(s.ok / s.n * 100)}%)`; };
     const label = { ex: '예문', follow: '따라 말하기', drill: '바꿔 말하기' };
     body = items.length
-      ? `<p class="guide">정확도 50% 이하인 문장을 모았어요. OK를 받아 정확도가 50%를 넘으면 빠져요.</p>
+      ? `<p class="guide">정확도가 67%(3번 중 2번) 미만인 문장을 모았어요. OK를 받아 67% 이상이 되면 빠져요.</p>
         ${items.map(x => sentenceCard(x.jp, x.ko, { hideJp: x.kind === 'drill', kind: x.kind, ctx: x.ctx, sp: x.sp, idx: label[x.kind], acc: accText(x) })).join('')}`
-      : `<div class="card center"><div class="big-emoji">👍</div><p>틀린 문장이 없어요.</p><p class="muted small">예문·따라 말하기·바꿔 말하기에서 정확도가 50% 이하인 문장이 여기에 모여요.</p></div>`;
+      : `<div class="card center"><div class="big-emoji">👍</div><p>틀린 문장이 없어요.</p><p class="muted small">예문·따라 말하기·바꿔 말하기에서 정확도가 67% 미만인 문장이 여기에 모여요.</p></div>`;
   }
 
   render(`${head}${stepper}${body}${nav}
@@ -339,7 +345,7 @@ function lessonScreen(id, step) {
       if (step === 3) {
         const s = statOf(id, card.dataset.jp);
         const acc = $('.acc', card);
-        if (acc) acc.textContent = `정확도 ${s.ok}/${s.n} (${Math.round(s.ok / s.n * 100)}%)` + (s.ok / s.n > WRONG_AT ? ' · ✅ 다음에 오답 노트에서 빠져요' : '');
+        if (acc) acc.textContent = `정확도 ${s.ok}/${s.n} (${Math.round(s.ok / s.n * 100)}%)` + (s.ok / s.n >= WRONG_AT - 1e-9 ? ' · ✅ 다음에 오답 노트에서 빠져요' : '');
         if (r.grade !== 'ok') { revealCard(card); say(card.dataset.jp); }
       }
     },
@@ -637,7 +643,7 @@ function settingsScreen() {
       <button class="btn" id="testVoice">🔊 테스트: ビールを二つください</button>
       <label>OK 기준 <span id="thV">${Math.round(s.threshold * 100)}%</span><input type="range" id="th" min="0.6" max="1" step="0.05" value="${s.threshold}"></label>
       <p class="muted small">음성인식 결과와 목표 문장의 가나가 이 비율 이상 같으면 OK.</p>
-      <label>말 끝 대기 시간 <span id="silV">${s.silence}초</span><input type="range" id="sil" min="1" max="4" step="0.5" value="${s.silence}"></label>
+      <label>말 끝 대기 시간 <span id="silV">${s.silence}초</span><input type="range" id="sil" min="0.5" max="4" step="0.5" value="${s.silence}"></label>
       <p class="muted small">이 시간 동안 조용하면 말이 끝난 걸로 보고 채점해요. 생각하며 천천히 말한다면 늘리세요. 다 말했으면 🎤 버튼을 다시 눌러 바로 채점할 수도 있어요.</p>
     </div>
     <div class="card"><h3>데이터</h3><button class="btn danger" id="reset">진도·복습·오답 기록 초기화</button></div>
