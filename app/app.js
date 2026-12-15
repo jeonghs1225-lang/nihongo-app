@@ -1,0 +1,662 @@
+import { LEVEL1, UPCOMING } from './lessons-l1.js';
+import {
+  toSurface, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
+  speak, stopSpeaking, listen, stopListening, recognitionSupported, voicesFor,
+} from './speech.js';
+import { askInLesson, conversationSystem, conversationTurn, setUsageHook } from './tutor.js';
+
+// ---------- 저장소 ----------
+const KEY = 'nihongo-app-v1';
+const SETTINGS_VER = 3;
+const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, autoListen: true, silence: 2.0, ver: SETTINGS_VER };
+const store = (() => {
+  let s;
+  try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
+  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {};
+  s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
+  const v = s.settings.ver || 1;
+  if (v < 2) s.settings.rate = 1.0;          // 기본 읽기 속도 상향
+  if (v < 3) s.progress = {};                // 탭만 눌러서 생긴 "완료"는 무효 (이제 실제 학습량으로 판정)
+  s.settings.ver = SETTINGS_VER;
+  return s;
+})();
+const save = () => localStorage.setItem(KEY, JSON.stringify(store));
+const S = () => store.settings;
+save();
+
+// ---------- API 사용량 (대략적인 비용 추정) ----------
+const PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5] }; // $ / 100만 토큰 (입력, 출력)
+const monthKey = () => new Date().toISOString().slice(0, 7);
+let callUsage = null; // 진행 중인 통화의 사용량
+setUsageHook((model, u) => {
+  const [pi, po] = PRICES[model] || PRICES['claude-opus-5-5'];
+  const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+  const cost = (inTok * pi + (u.output_tokens || 0) * po) / 1e6;
+  const m = store.usage[monthKey()] ??= { calls: 0, input: 0, output: 0, cost: 0 };
+  m.calls++; m.input += inTok; m.output += u.output_tokens || 0; m.cost += cost;
+  if (callUsage) { callUsage.cost += cost; callUsage.turns++; }
+  save();
+});
+const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${Math.round(usd * 1450).toLocaleString()}원)`;
+
+// ---------- 수업 데이터 정리 ----------
+const ALL = LEVEL1.lessons;
+const DRILL_PAGE = 4;     // 바꿔 말하기 한 번에 보여줄 문장 수
+const DRILL_NEED = 4;     // 완료에 필요한 바꿔 말하기 OK 수
+const DONE_AT = 0.8;      // 학습량 80% 이상이면 완료
+const WRONG_AT = 0.5;     // 정확도 50% 이하면 오답 노트
+
+// 예문(대화는 줄 단위로 펼침) · 따라 말하기 · 바꿔 말하기를 같은 모양으로
+function lessonItems(l) {
+  const ex = [];
+  l.examples.forEach(e => {
+    if (e.lines) e.lines.forEach(([sp, jp, ko], j) => ex.push({ kind: 'ex', jp, ko, sp, ctx: j > 0 ? `${e.lines[j - 1][0]}: ${e.lines[j - 1][2]}` : '' }));
+    else ex.push({ kind: 'ex', jp: e.jp, ko: e.ko });
+  });
+  return {
+    ex,
+    follow: l.follow.map(f => ({ kind: 'follow', ...f })),
+    drills: l.drills.map(d => ({ kind: 'drill', ...d })),
+  };
+}
+registerReadings(ALL.flatMap(l => { const it = lessonItems(l); return [...it.ex, ...it.follow, ...it.drills].map(x => x.jp).concat(l.drills.flatMap(d => d.w.map(w => w[0]))); }));
+const lessonOf = id => ALL.find(l => l.id === id);
+const lessonIdOfCard = cid => cid.split('-').slice(0, 2).join('-');
+
+// ---------- 학습 기록 ----------
+const statOf = (lid, jp) => store.stats[lid]?.[jp] || { n: 0, ok: 0 };
+function record(lid, jp, grade) {
+  const e = (store.stats[lid] ??= {})[jp] ??= { n: 0, ok: 0 };
+  e.n++; if (grade === 'ok') e.ok++;
+  save(); afterProgress(lid);
+}
+function markHeard(lid, jp) {
+  const h = store.heard[lid] ??= [];
+  if (!h.includes(jp)) { h.push(jp); save(); afterProgress(lid); }
+}
+function progressOf(l) {
+  const it = lessonItems(l);
+  const heard = store.heard[l.id] || [];
+  const okd = jp => statOf(l.id, jp).ok > 0;
+  const exDone = it.ex.filter(x => heard.includes(x.jp) || okd(x.jp)).length;
+  const fDone = it.follow.filter(x => okd(x.jp)).length;
+  const dDone = Math.min(DRILL_NEED, it.drills.filter(x => okd(x.jp)).length);
+  const total = it.ex.length + it.follow.length + DRILL_NEED;
+  return { exDone, exTotal: it.ex.length, fDone, fTotal: it.follow.length, dDone, pct: (exDone + fDone + dDone) / total };
+}
+function wrongItems(l) {
+  const it = lessonItems(l);
+  return [...it.ex, ...it.follow, ...it.drills].filter(x => { const s = statOf(l.id, x.jp); return s.n > 0 && s.ok / s.n <= WRONG_AT; });
+}
+function afterProgress(lid) {
+  const l = lessonOf(lid); if (!l) return;
+  const p = progressOf(l);
+  if (!store.progress[lid]?.done && p.pct >= DONE_AT) {
+    store.progress[lid] = { done: true, at: Date.now() };
+    addCards(l); save();
+    toast(`🎉 ${ALL.indexOf(l) + 1}과 완료! 이 과의 문장이 복습 카드에 등록됐어요.`);
+  }
+  updateLessonProgress(l);
+}
+
+const main = document.getElementById('main');
+const say = (text, lang = 'ja') => speak(lang === 'ja' ? toSurface(text) : text, { lang, rate: S().rate, voiceName: lang === 'ja' ? S().voiceJa : '' });
+const sayslow = text => speak(toSurface(text), { rate: Math.max(0.5, S().rate - 0.15), voiceName: S().voiceJa });
+const hear = (opts = {}) => listen({ silenceMs: S().silence * 1000, ...opts });
+const applyFurigana = () => document.body.classList.toggle('no-furi', !S().furigana);
+applyFurigana();
+
+function render(html) { stopListening(); stopSpeaking(); callUsage = null; main.innerHTML = html; window.scrollTo(0, 0); }
+const $ = (sel, root = main) => root.querySelector(sel);
+const $$ = (sel, root = main) => [...root.querySelectorAll(sel)];
+function toast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+// ---------- 라우터 ----------
+function go(hash) { location.hash = hash; }
+window.addEventListener('hashchange', route);
+function route() {
+  const [name, a, b] = location.hash.replace(/^#\/?/, '').split('/');
+  document.getElementById('back').hidden = !name;
+  if (name === 'lesson') return lessonScreen(a, Number(b) || 0);
+  if (name === 'review') return reviewScreen();
+  if (name === 'call') return callScreen();
+  if (name === 'settings') return settingsScreen();
+  homeScreen();
+}
+document.getElementById('back').onclick = () => go('');
+document.getElementById('gear').onclick = () => go('settings');
+
+// ---------- 공통: 문장 카드 + 발음 체크 ----------
+// koMode: 'show' 뜻 항상 보임 / 'play' 🔊 누르면 보임 / 'grade' 채점 후 보임
+function sentenceCard(jp, ko, { hideJp = false, idx = '', hint = null, koMode = 'show', sp = '', ctx = '', note = '', kind = '', acc = '' } = {}) {
+  const koPh = { play: '🔊를 누르면 뜻이 보여요', grade: '말하고 나면 뜻이 보여요' }[koMode];
+  return `<div class="card sentence ${sp ? 'line' : ''}" data-jp="${escapeHTML(jp)}" data-kind="${kind}">
+    ${idx !== '' ? `<span class="idx">${idx}</span>` : ''}
+    ${ctx ? `<div class="ctx muted small">${escapeHTML(ctx)}</div>` : ''}
+    <div class="jp-row">${sp ? `<span class="sp sp-${sp}">${sp}</span>` : ''}<div class="jp ${hideJp ? 'hidden-jp' : ''}">${toRubyHTML(jp)}</div></div>
+    <div class="ko">${koPh ? `<span class="ko-ph">${koPh}</span><span class="ko-txt" hidden>${escapeHTML(ko)}</span>` : escapeHTML(ko)}</div>
+    ${hint ? `<div class="chips hint-chips" hidden>${hint.map(([w, m]) => `<button class="chip" data-say="${escapeHTML(w)}">${toRubyHTML(w)} <small>${escapeHTML(m)}</small></button>`).join('')}</div>` : ''}
+    <div class="row">
+      <button class="btn icon play" title="듣기">🔊</button>
+      <button class="btn icon slow" title="천천히">🐢</button>
+      <button class="btn mic">🎤 말하기</button>
+      <button class="btn icon ask" title="이 문장에 대해 질문">❓</button>
+    </div>
+    ${hint || hideJp ? `<div class="row">${hint ? '<button class="btn ghost hintBtn">💡 단어 힌트</button>' : ''}${hideJp ? '<button class="btn ghost reveal">정답 보기</button>' : ''}</div>` : ''}
+    ${acc ? `<div class="acc small muted">${acc}</div>` : ''}
+    <div class="result"></div>
+    ${note ? `<div class="note">📌 ${rubyInHTML(note)}</div>` : ''}
+  </div>`;
+}
+
+function revealCard(card) {
+  $('.jp', card).classList.remove('hidden-jp');
+  const rv = $('.reveal', card); if (rv) rv.remove();
+}
+function revealKo(card) {
+  const ph = $('.ko-ph', card); if (!ph) return;
+  ph.remove(); $('.ko-txt', card).hidden = false;
+}
+
+// lid가 있으면 학습 기록(들음·정답률)을 남김
+function bindSentenceCards({ onGraded = null, root = main, lid = null, koMode = 'show' } = {}) {
+  $$('.sentence', root).forEach(card => {
+    const jp = card.dataset.jp;
+    const kind = card.dataset.kind;
+    const heardIt = () => { if (lid && kind === 'ex') markHeard(lid, jp); };
+    $('.play', card).onclick = () => { say(jp); if (koMode === 'play') revealKo(card); heardIt(); };
+    $('.slow', card).onclick = () => { sayslow(jp); if (koMode === 'play') revealKo(card); heardIt(); };
+    const rv = $('.reveal', card);
+    if (rv) rv.onclick = () => { revealCard(card); say(jp); };
+    const hb = $('.hintBtn', card);
+    if (hb) hb.onclick = () => { $('.hint-chips', card).hidden = false; hb.remove(); };
+    $$('[data-say]', card).forEach(b => b.onclick = () => say(b.dataset.say));
+    $('.ask', card).onclick = () => koQuestionModal(lessonOf(lid) || null, jp);
+    $('.mic', card).onclick = async () => {
+      const r = await attempt(jp, $('.mic', card), $('.result', card));
+      if (!r) return;
+      revealKo(card);
+      if (lid) { record(lid, jp, r.grade); heardIt(); }
+      if (onGraded) onGraded(card, r);
+    };
+  });
+}
+
+async function attempt(target, btn, resultEl) {
+  if (btn.classList.contains('listening')) { stopListening(); return null; }
+  btn.classList.add('listening'); btn.textContent = '● 듣는 중… (다 말하면 탭)';
+  resultEl.innerHTML = '<div class="heard muted">…</div>';
+  try {
+    const { alternatives } = await hear({ lang: 'ja', onInterim: t => { resultEl.innerHTML = `<div class="heard muted">${escapeHTML(t)}</div>`; } });
+    if (!alternatives.length) { resultEl.innerHTML = '<div class="grade ng">잘 못 들었어요. 다시 말해 보세요.</div>'; return null; }
+    const r = scoreAttempt(target, alternatives, S().threshold);
+    resultEl.innerHTML = resultHTML(r);
+    return r;
+  } catch (e) {
+    resultEl.innerHTML = `<div class="grade ng">${escapeHTML(e.message)}</div>`;
+    return null;
+  } finally {
+    btn.classList.remove('listening'); btn.textContent = '🎤 말하기';
+  }
+}
+
+function resultHTML(r) {
+  const label = { ok: '✅ OK!', close: '🟡 거의 맞아요', ng: '🔴 다시 해봐요' }[r.grade];
+  const kana = [...r.expKana].map((c, i) => r.marks[i] === 'miss' ? `<span class="miss">${escapeHTML(c)}</span>` : escapeHTML(c)).join('');
+  return `<div class="grade ${r.grade}">${label} <span class="pct">${Math.round(r.score * 100)}%</span></div>
+    <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b></div>
+    ${r.specialMiss ? '<div class="small">⚠️ 장음(ー)·촉음(っ) 길이를 확인하세요. 한 박자 차이로 다른 단어가 돼요.</div>' : ''}
+    ${r.grade !== 'ok' ? `<div class="kana">목표 발음: ${kana} <span class="muted">(빨간 글자를 확인)</span></div>` : ''}`;
+}
+
+// ---------- 홈 ----------
+function homeScreen() {
+  const done = ALL.filter(l => store.progress[l.id]?.done).length;
+  const due = dueCards().length;
+  render(`
+    ${!recognitionSupported ? '<div class="banner">⚠️ 이 브라우저는 음성인식을 지원하지 않아요. 안드로이드 Chrome 또는 iPhone Safari에서 열어주세요.</div>' : ''}
+    <section class="hero">
+      <div class="hero-row">
+        <button class="btn big" id="toReview">🔁 복습 <span class="badge">${due}</span></button>
+        <button class="btn big accent" id="toCall">📞 전화 회화</button>
+      </div>
+    </section>
+    <h2>${LEVEL1.title} <span class="muted small">${done}/${ALL.length}</span></h2>
+    <div class="progress"><div style="width:${(done / ALL.length) * 100}%"></div></div>
+    <p class="muted small">${LEVEL1.desc}</p>
+    <div class="lessons">
+      ${ALL.map((l, i) => {
+        const isDone = store.progress[l.id]?.done;
+        const pct = Math.round(progressOf(l).pct * 100);
+        const nWrong = wrongItems(l).length;
+        return `<button class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
+          <span class="num">${i + 1}</span>
+          <span class="txt"><b>${escapeHTML(l.pattern)}</b><small>${escapeHTML(l.title)} · ${escapeHTML(l.ko)}</small>
+            ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
+          <span class="chk">${nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : '›'}</span>
+        </button>`;
+      }).join('')}
+    </div>
+    <h2 class="mt">다음 레벨</h2>
+    ${UPCOMING.map(u => `<div class="card locked"><b>🔒 ${escapeHTML(u.title)}</b><div class="muted small">${escapeHTML(u.desc)}</div></div>`).join('')}
+  `);
+  $('#toReview').onclick = () => go('review');
+  $('#toCall').onclick = () => go('call');
+  $$('.lesson-item').forEach(b => b.onclick = () => go(`lesson/${b.dataset.id}/0`));
+}
+
+// ---------- 수업 ----------
+const STEPS = ['예문·분석', '따라 말하기', '바꿔 말하기', '오답 노트'];
+
+function lessonProgressHTML(l) {
+  const p = progressOf(l);
+  const done = store.progress[l.id]?.done;
+  return `<div class="progress"><div style="width:${Math.min(100, p.pct / DONE_AT * 100)}%" class="${done ? '' : 'partial'}"></div></div>
+    <div class="small muted">${done ? '✅ 완료한 과예요' : `학습 ${Math.round(p.pct * 100)}% · 80%를 넘으면 완료`}
+     · 예문 듣기 ${p.exDone}/${p.exTotal} · 따라 말하기 ${p.fDone}/${p.fTotal} · 바꿔 말하기 ${p.dDone}/${DRILL_NEED}</div>`;
+}
+function updateLessonProgress(l) {
+  const box = document.getElementById('lprog');
+  if (box && box.dataset.lid === l.id) box.innerHTML = lessonProgressHTML(l);
+}
+
+function exampleBlock(e, i) {
+  if (!e.lines) return sentenceCard(e.jp, e.ko, { idx: i + 1, koMode: 'play', note: e.note, kind: 'ex' });
+  return `<div class="card dialog"><span class="idx">${i + 1} · 💬 대화</span>
+    ${e.lines.map(([sp, jp, ko]) => sentenceCard(jp, ko, { sp, koMode: 'play', kind: 'ex' })).join('')}
+    <div class="note">📌 ${rubyInHTML(e.note)}</div></div>`;
+}
+
+function lessonScreen(id, step) {
+  const lesson = lessonOf(id);
+  if (!lesson) return go('');
+  afterProgress(id); // 다른 화면(복습 등)에서 쌓인 기록으로 완료됐을 수도 있음
+  step = Math.min(Math.max(step, 0), STEPS.length - 1);
+  const n = ALL.indexOf(lesson) + 1;
+  const nWrong = wrongItems(lesson).length;
+  const stepper = `<div class="stepper">${STEPS.map((s, i) => `<button class="${i === step ? 'on' : ''}" data-step="${i}">${s}${i === 3 && nWrong ? ` (${nWrong})` : ''}</button>`).join('')}</div>`;
+  const nav = `<div class="nav">
+      ${step > 0 ? '<button class="btn ghost" id="prev">← 이전</button>' : '<span></span>'}
+      ${step < STEPS.length - 1 ? '<button class="btn primary" id="next">다음 →</button>' : '<button class="btn primary" id="toHome">홈으로</button>'}
+    </div>`;
+  const head = `<div class="lesson-head"><span class="muted small">레벨 1 · ${n}과</span><h1>${escapeHTML(lesson.pattern)}</h1><div class="muted">${escapeHTML(lesson.title)} — ${escapeHTML(lesson.ko)}</div>
+    <div id="lprog" class="lprog" data-lid="${lesson.id}">${lessonProgressHTML(lesson)}</div></div>`;
+  let body = '';
+  let koMode = 'show';
+
+  if (step === 0) {
+    koMode = 'play';
+    body = `<p class="guide">🔊를 누르면 발음과 함께 뜻이 나와요. 예문 아래 📌에 그 문장의 구문 분석이 있어요.</p>
+      ${lesson.examples.map(exampleBlock).join('')}
+      <details class="card"><summary><b>이번 과 핵심 정리</b></summary>
+        ${lesson.points.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${rubyInHTML(t)}</p>`).join('')}</details>
+      <h3>이번 과의 한자</h3>
+      <div class="chips">${lesson.kanji.map(([k, r, m]) => `<button class="chip kanji" data-say="${escapeHTML(r.split('/')[0])}"><b>${k}</b><small>${r} · ${m}</small></button>`).join('')}</div>`;
+  } else if (step === 1) {
+    koMode = 'grade';
+    body = `<p class="guide">예문과 다른 새 문장이에요. 🔊로 듣고 🎤로 따라 말하세요. 뜻은 말하고 나면 보여요. 중간에 잠깐 쉬어도 괜찮아요.</p>
+      ${lesson.follow.map((f, i) => sentenceCard(f.jp, f.ko, { idx: i + 1, koMode: 'grade', kind: 'follow' })).join('')}`;
+  } else if (step === 2) {
+    const pages = Math.ceil(lesson.drills.length / DRILL_PAGE);
+    const page = (store.drillPage[id] || 0) % pages;
+    const shown = lesson.drills.slice(page * DRILL_PAGE, page * DRILL_PAGE + DRILL_PAGE);
+    const words = [...new Map(shown.flatMap(d => d.w).map(w => [w[0], w])).values()];
+    body = `<p class="guide">한국어를 보고 일본어로 말해 보세요. 모르면 "정답 보기". 틀리면 정답을 들려줘요.</p>
+      <div class="card words"><div class="small muted">이번 문장에 쓰이는 단어 (탭하면 발음)</div>
+        <div class="chips">${words.map(([w, m]) => `<button class="chip" data-say="${escapeHTML(w)}">${toRubyHTML(w)} <small>${escapeHTML(m)}</small></button>`).join('')}</div></div>
+      ${shown.map((d, i) => sentenceCard(d.jp, d.ko, { hideJp: true, idx: page * DRILL_PAGE + i + 1, kind: 'drill' })).join('')}
+      ${pages > 1 ? `<button class="btn wide" id="morePage">🔄 다른 문장 ${DRILL_PAGE}개 (${page + 1}/${pages}세트)</button>` : ''}`;
+  } else {
+    const items = wrongItems(lesson);
+    const accText = x => { const s = statOf(id, x.jp); return `정확도 ${s.ok}/${s.n} (${Math.round(s.ok / s.n * 100)}%)`; };
+    const label = { ex: '예문', follow: '따라 말하기', drill: '바꿔 말하기' };
+    body = items.length
+      ? `<p class="guide">정확도 50% 이하인 문장을 모았어요. OK를 받아 정확도가 50%를 넘으면 빠져요.</p>
+        ${items.map(x => sentenceCard(x.jp, x.ko, { hideJp: x.kind === 'drill', kind: x.kind, ctx: x.ctx, sp: x.sp, idx: label[x.kind], acc: accText(x) })).join('')}`
+      : `<div class="card center"><div class="big-emoji">👍</div><p>틀린 문장이 없어요.</p><p class="muted small">예문·따라 말하기·바꿔 말하기에서 정확도가 50% 이하인 문장이 여기에 모여요.</p></div>`;
+  }
+
+  render(`${head}${stepper}${body}${nav}
+    <button class="fab" id="koAsk" title="한국어로 질문">🇰🇷<span>질문</span></button>`);
+
+  $$('.stepper button').forEach(b => b.onclick = () => go(`lesson/${id}/${b.dataset.step}`));
+  $('#prev') && ($('#prev').onclick = () => go(`lesson/${id}/${step - 1}`));
+  $('#next') && ($('#next').onclick = () => go(`lesson/${id}/${step + 1}`));
+  $('#toHome') && ($('#toHome').onclick = () => go(''));
+  $$('[data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
+  $('#koAsk').onclick = () => koQuestionModal(lesson, null);
+  $('#morePage') && ($('#morePage').onclick = () => { store.drillPage[id] = (store.drillPage[id] || 0) + 1; save(); lessonScreen(id, step); });
+
+  bindSentenceCards({
+    lid: id, koMode,
+    onGraded: (card, r) => {
+      if (step === 2 && r.grade !== 'ok') { revealCard(card); say(card.dataset.jp); }
+      if (step === 3) {
+        const s = statOf(id, card.dataset.jp);
+        const acc = $('.acc', card);
+        if (acc) acc.textContent = `정확도 ${s.ok}/${s.n} (${Math.round(s.ok / s.n * 100)}%)` + (s.ok / s.n > WRONG_AT ? ' · ✅ 다음에 오답 노트에서 빠져요' : '');
+        if (r.grade !== 'ok') { revealCard(card); say(card.dataset.jp); }
+      }
+    },
+  });
+}
+
+// ---------- 한국어 질문 ----------
+// 한국어로 인식하면 일본어가 한글로 받아 적히는 문제 → 질문 대상 문장을 붙이고, 일본어 부분은 🇯🇵 버튼으로 따로 인식
+function koQuestionModal(lesson, contextJp) {
+  let context = contextJp;
+  const examples = lesson ? lessonItems(lesson).ex.map(x => x.jp) : [];
+  const wrap = document.createElement('div');
+  wrap.className = 'modal';
+  wrap.innerHTML = `<div class="sheet">
+    <div class="sheet-head"><b>🇰🇷 질문하기</b><button class="btn icon" id="mClose">✕</button></div>
+    <div id="ctxBox"></div>
+    <p class="muted small">한국어는 <b>🇰🇷 버튼</b>, 질문 속 일본어는 <b>🇯🇵 버튼</b>으로 따로 말하면 정확해요. 말한 내용은 아래 칸에 이어 붙고, 직접 고칠 수도 있어요.</p>
+    <textarea id="mText" rows="3" placeholder="예: 「が」 대신 「は」를 쓰면 안 돼?"></textarea>
+    <div class="row">
+      <button class="btn mic" id="mKo">🎤 🇰🇷 한국어</button>
+      <button class="btn mic" id="mJa">🎤 🇯🇵 일본어</button>
+    </div>
+    <div class="row"><button class="btn primary wide" id="mSend">보내기</button></div>
+    <div id="mOut"></div></div>`;
+  document.body.appendChild(wrap);
+  const q = s => wrap.querySelector(s);
+  const out = q('#mOut'), text = q('#mText');
+  const close = () => { stopListening(); wrap.remove(); };
+  q('#mClose').onclick = close;
+  wrap.onclick = e => { if (e.target === wrap) close(); };
+
+  const drawCtx = () => {
+    q('#ctxBox').innerHTML = context
+      ? `<div class="ctx-box"><span class="small muted">질문할 문장</span><div class="jp">${toRubyHTML(context)}</div><button class="btn ghost tiny" id="ctxClear">✕ 빼기</button></div>`
+      : examples.length ? `<details class="small"><summary>특정 문장에 대해 묻기 (선택)</summary><div class="chips">${examples.map((jp, i) => `<button class="chip" data-i="${i}">${toRubyHTML(jp)}</button>`).join('')}</div></details>` : '';
+    const c = q('#ctxClear'); if (c) c.onclick = () => { context = null; drawCtx(); };
+    wrap.querySelectorAll('#ctxBox [data-i]').forEach(b => b.onclick = () => { context = examples[b.dataset.i]; drawCtx(); });
+  };
+  drawCtx();
+
+  const dictate = async (btn, lang) => {
+    if (btn.classList.contains('listening')) return stopListening();
+    const label = btn.textContent;
+    btn.classList.add('listening'); btn.textContent = '● 듣는 중…';
+    const before = text.value;
+    const joinText = t => (before ? before + ' ' : '') + (lang === 'ja' ? `「${t}」` : t);
+    try {
+      const { alternatives } = await hear({ lang, onInterim: t => { text.value = joinText(t); } });
+      text.value = alternatives.length ? joinText(alternatives[0]) : before;
+    } catch (e) { out.innerHTML = `<div class="grade ng">${escapeHTML(e.message)}</div>`; text.value = before; }
+    finally { btn.classList.remove('listening'); btn.textContent = label; }
+  };
+  q('#mKo').onclick = () => dictate(q('#mKo'), 'ko');
+  q('#mJa').onclick = () => dictate(q('#mJa'), 'ja');
+
+  q('#mSend').onclick = async () => {
+    const question = text.value.trim();
+    if (!question) return;
+    out.innerHTML = `<div class="heard">질문: <b>${escapeHTML(question)}</b></div>`;
+    if (!S().apiKey) { out.innerHTML += '<div class="grade close">설정에서 Claude API 키를 넣으면 AI가 답해줘요.</div>'; return; }
+    if (!lesson) lesson = ALL[0];
+    out.innerHTML += '<div class="muted">생각 중…</div>';
+    try {
+      const r = await askInLesson({ apiKey: S().apiKey, model: S().model, lesson, question, context: context ? toSurface(context) : '' });
+      out.innerHTML = `<div class="heard">질문: <b>${escapeHTML(question)}</b></div>
+        <div class="tag">${r.intent === 'translate' ? '🔁 일본어로 바꾸기' : '❓ 질문'}</div>
+        ${r.intent === 'translate' && r.ja ? sentenceCard(r.ja, r.answer_ko) : `<div class="card ai"><p>${escapeHTML(r.answer_ko)}</p></div>`}`;
+      bindSentenceCards({ root: out });
+      if (r.intent === 'translate' && r.ja) say(r.ja);
+      text.value = '';
+    } catch (e) { out.innerHTML += `<div class="grade ng">${escapeHTML(e.message)}</div>`; }
+  };
+}
+
+// ---------- 복습 (간격 반복) ----------
+const INTERVALS = [0, 1, 3, 7, 14, 30]; // 일
+const DAY = 86400000;
+// 복습은 "한국어 → 일본어로 말하기"가 기본. 틀리면 정답을 들려주고 따라 말하게 한다.
+function addCards(lesson) {
+  const have = new Set(store.cards.map(c => c.id));
+  const it = lessonItems(lesson);
+  const add = (cid, s) => { if (!have.has(cid)) store.cards.push({ id: cid, jp: s.jp, ko: s.ko, sp: s.sp || '', ctx: s.ctx || '', box: 0, due: Date.now() + DAY }); };
+  it.ex.forEach((s, i) => add(`${lesson.id}-x${i}`, s));
+  it.follow.forEach((s, i) => add(`${lesson.id}-f${i}`, s));
+  it.drills.forEach((s, i) => add(`${lesson.id}-d${i}`, s));
+}
+ALL.filter(l => store.progress[l.id]?.done).forEach(addCards);
+save();
+const dueCards = () => store.cards.filter(c => c.due <= Date.now());
+
+function reviewScreen() {
+  let queue = dueCards().sort(() => Math.random() - 0.5).slice(0, 10);
+  let correct = 0;
+  function showCard(i, practice = false) {
+    if (i >= queue.length) {
+      save();
+      render(`<div class="card center"><div class="big-emoji">✨</div><h2>${queue.length}개 중 ${correct}개 OK</h2>
+        <div class="row center"><button class="btn primary" id="again">한 번 더</button><button class="btn" id="home">홈</button></div></div>`);
+      $('#again').onclick = () => reviewScreen(); $('#home').onclick = () => go('');
+      return;
+    }
+    const c = queue[i];
+    render(`<div class="muted small">${i + 1} / ${queue.length} · 한국어 → 일본어로 말하기</div>
+      ${sentenceCard(c.jp, c.ko, { hideJp: true, hint: c.hint, sp: c.sp, ctx: c.ctx })}
+      <div id="revTip" class="muted small"></div>
+      <div class="nav"><span></span><button class="btn primary" id="nextCard">다음 →</button></div>`);
+    let graded = null; // 첫 시도만 점수로 기록
+    bindSentenceCards({
+      lid: lessonIdOfCard(c.id),
+      onGraded: (card, r) => {
+        if (graded === null) graded = r.grade;
+        if (r.grade !== 'ok') { revealCard(card); say(c.jp); $('#revTip').textContent = '👂 정답을 듣고 한 번 따라 말해 보세요.'; }
+        else $('#revTip').textContent = graded === 'ok' ? '' : '👍 이번엔 OK! (기록은 첫 시도 기준)';
+      },
+    });
+    $('.reveal').addEventListener('click', () => { if (graded === null) graded = 'ng'; });
+    $('#nextCard').onclick = () => {
+      if (!practice) {
+        if (graded === 'ok') { c.box = Math.min(c.box + 1, INTERVALS.length - 1); correct++; }
+        else c.box = 0;
+        c.due = Date.now() + Math.max(INTERVALS[c.box], graded === 'ok' ? 1 : 0) * DAY + (graded === 'ok' ? 0 : 10 * 60000);
+      } else if (graded === 'ok') correct++;
+      showCard(i + 1, practice);
+    };
+  }
+  if (!queue.length && store.cards.length) {
+    render(`<div class="card center"><div class="big-emoji">☕</div><h2>오늘 복습 끝!</h2>
+      <p class="muted">다음 복습 예정: ${new Date(Math.min(...store.cards.map(c => c.due))).toLocaleDateString('ko-KR')}</p>
+      <button class="btn" id="extra">그래도 연습할래요 (무작위 10개)</button></div>`);
+    $('#extra').onclick = () => { queue = [...store.cards].sort(() => Math.random() - 0.5).slice(0, 10); showCard(0, true); };
+    return;
+  }
+  if (!queue.length) {
+    render('<div class="card center"><div class="big-emoji">📚</div><h2>복습 카드가 없어요</h2><p class="muted">수업을 완료하면 카드가 생겨요.</p></div>');
+    return;
+  }
+  showCard(0);
+}
+
+// ---------- 전화 회화 ----------
+const TOPICS = ['일상 (오늘 하루, 취미)', '여행 (식당, 길 찾기, 쇼핑)', '음식', '요즘 이슈·뉴스', '자유 주제'];
+
+function callScreen() {
+  if (!S().apiKey) {
+    render(`<div class="card center"><div class="big-emoji">📞</div><h2>전화 회화</h2>
+      <p>AI 친구 「ゆき」와 통화하듯 대화해요.<br>틀린 표현은 한 번 정정해 주고, 한국어로 말하면 일본어로 바꿔주거나 질문에 답해줘요.</p>
+      <p class="muted">설정에서 Claude API 키를 먼저 넣어주세요.</p><button class="btn primary" id="toSet">설정으로</button></div>`);
+    $('#toSet').onclick = () => go('settings'); return;
+  }
+  render(`<h1>📞 전화 회화</h1><p class="muted">주제를 고르면 ゆき가 먼저 말을 걸어요.</p>
+    <div class="topics">${TOPICS.map(t => `<button class="btn topic">${t}</button>`).join('')}</div>`);
+  $$('.topic').forEach(b => b.onclick = () => startCall(b.textContent));
+}
+
+function startCall(topic) {
+  const learned = ALL.filter(l => store.progress[l.id]?.done).map(l => l.pattern);
+  const patterns = learned.length ? learned : ALL.slice(0, 4).map(l => l.pattern);
+  const system = conversationSystem({ topic, patterns });
+  const history = [];
+  let mode = 'normal'; // normal | retry | repeat-suggest
+  let target = '';
+  let busy = false;
+  let ended = false;
+
+  render(`<div class="call-head"><div><b>ゆき</b> <span class="muted small">· ${escapeHTML(topic)}</span></div>
+      <label class="small"><input type="checkbox" id="auto" ${S().autoListen ? 'checked' : ''}> 자동 듣기</label></div>
+    <div id="log" class="log"></div>
+    <div id="live" class="live muted"></div>
+    <div class="call-bar">
+      <button class="btn round ko" id="cKo">🇰🇷</button>
+      <button class="btn round mic-big" id="cMic">🎤</button>
+      <button class="btn round hang" id="cEnd">📵</button>
+    </div>`);
+  const log = $('#log'), live = $('#live');
+  $('#auto').onchange = e => { S().autoListen = e.target.checked; save(); };
+  const add = (cls, html) => { const d = document.createElement('div'); d.className = 'bubble ' + cls; d.innerHTML = html; log.appendChild(d); d.scrollIntoView({ behavior: 'smooth', block: 'end' }); return d; };
+  const jpBubble = (cls, jp, ko) => {
+    const d = add(cls, `<div class="jp">${toRubyHTML(jp)}</div>${ko ? `<div class="ko">${escapeHTML(ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>`);
+    d.querySelector('button').onclick = () => say(jp);
+    return d;
+  };
+  const setLive = t => live.textContent = t;
+
+  async function send(content) {
+    busy = true; setLive('ゆき가 생각 중…');
+    history.push({ role: 'user', content });
+    try {
+      const { raw, data } = await conversationTurn({ apiKey: S().apiKey, model: S().model, system, history });
+      history.push({ role: 'assistant', content: raw });
+      await handleAI(data);
+    } catch (e) {
+      history.pop();
+      add('sys', `⚠️ ${escapeHTML(e.message)}`);
+      setLive('');
+    } finally { busy = false; }
+  }
+
+  async function handleAI(d) {
+    if (ended) return;
+    if (d.correction && d.correction.right) {
+      if (d.reply_ja) jpBubble('ai', d.reply_ja, d.reply_ko);
+      add('fix', `<div>✍️ <s>${escapeHTML(toSurface(d.correction.wrong || ''))}</s> → <b>${toRubyHTML(d.correction.right)}</b></div><div class="small">${escapeHTML(d.correction.explain_ko || '')}</div>`);
+      if (d.reply_ja) await say(d.reply_ja);
+      await say(d.correction.right);
+      mode = 'retry'; target = d.correction.right;
+      setLive('👆 고친 표현을 한 번 따라 말해 보세요');
+      return autoListen();
+    }
+    if (d.ko_intent === 'translate' && d.suggest_ja) {
+      jpBubble('suggest', d.suggest_ja, '이렇게 말해 보세요');
+      await say(d.suggest_ja);
+      mode = 'repeat-suggest'; target = d.suggest_ja;
+      setLive('👆 따라 말해 보세요');
+      return autoListen();
+    }
+    if (d.ko_intent === 'question' && d.ko_answer) {
+      add('ai ko-ans', `💬 ${escapeHTML(d.ko_answer)}`);
+      await speak(d.ko_answer, { lang: 'ko', rate: 1 });
+    }
+    if (d.reply_ja) { jpBubble('ai', d.reply_ja, d.reply_ko); await say(d.reply_ja); }
+    mode = 'normal'; target = '';
+    setLive('🎤를 눌러 대답하세요');
+    autoListen();
+  }
+
+  function autoListen() { if (S().autoListen && !ended) userTurn('ja'); }
+
+  async function userTurn(lang) {
+    if (busy || ended) return;
+    const btn = lang === 'ko' ? $('#cKo') : $('#cMic');
+    if (!btn) return;
+    btn.classList.add('listening');
+    setLive(lang === 'ko' ? '● 한국어로 듣는 중…' : '● 듣는 중…');
+    let alts = [];
+    try { ({ alternatives: alts } = await hear({ lang, onInterim: t => setLive('● ' + t) })); }
+    catch (e) { add('sys', `⚠️ ${escapeHTML(e.message)}`); }
+    finally { btn.classList.remove('listening'); }
+    if (ended) return;
+    if (!alts.length) { setLive('잘 못 들었어요. 🎤를 눌러 다시 말해 주세요.'); return; }
+    const heard = alts[0];
+
+    if (lang === 'ko') { add('me ko', escapeHTML(heard)); return send(`[ko] ${heard}`); }
+
+    if (mode === 'retry' || mode === 'repeat-suggest') {
+      const r = scoreAttempt(target, alts, S().threshold);
+      const b = add('me', `${escapeHTML(heard)}<div class="small grade ${r.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[r.grade]} ${Math.round(r.score * 100)}%</div>`);
+      b.dataset.grade = r.grade;
+      const tag = mode === 'retry' ? '[retry]' : '[ja]';
+      mode = 'normal';
+      return send(`${tag} ${heard}`);
+    }
+    add('me', escapeHTML(heard));
+    send(`[ja] ${heard}`);
+  }
+
+  $('#cMic').onclick = () => { if ($('#cMic').classList.contains('listening')) return stopListening(); userTurn('ja'); };
+  $('#cKo').onclick = () => { stopListening(); setTimeout(() => userTurn('ko'), 150); };
+  $('#cEnd').onclick = () => {
+    ended = true; stopListening(); stopSpeaking();
+    add('sys', `통화 종료. 수고했어요! 👋<br>이번 통화: ${callUsage.turns}번 주고받음 · 비용 ${won(callUsage.cost)}`);
+    callUsage = null; setLive(''); $('.call-bar').innerHTML = '<button class="btn primary" id="again">다시 통화</button>'; $('#again').onclick = () => callScreen(); };
+
+  callUsage = { cost: 0, turns: 0 };
+  send('[start]');
+}
+
+// ---------- 설정 ----------
+function settingsScreen() {
+  const s = S();
+  const jaVoices = voicesFor('ja');
+  render(`<h1>⚙️ 설정</h1>
+    <div class="card">
+      <h3>AI 튜터 (선택)</h3>
+      <p class="muted small">Claude API 키를 넣으면 질문 답변과 전화 회화가 켜져요. 키는 <b>이 기기 브라우저에만</b> 저장돼요 (PC·휴대폰 각각 한 번씩 입력).</p>
+      <details class="small"><summary>API 키 받는 법</summary>
+        <ol>
+          <li>platform.claude.com (Claude Console)에 로그인 — claude.ai 구독과는 <b>별개 결제</b>예요.</li>
+          <li>Billing에서 크레딧 충전 (최소 금액부터 가능).</li>
+          <li>API Keys → Create Key → 이름 예: "nihongo-phone". 키는 생성 직후 <b>한 번만</b> 보여요.</li>
+          <li>복사해서 아래 칸에 붙여넣기. 기기마다 키를 따로 만들면 잃어버렸을 때 그 키만 끄면 돼요.</li>
+        </ol></details>
+      <label>API 키<input type="password" id="apiKey" value="${escapeHTML(s.apiKey)}" placeholder="sk-ant-..." autocomplete="off"></label>
+      <label>모델<select id="model">
+        <option value="claude-opus-5-5">Opus 5.5 · 가장 똑똑함 · 10분 통화 약 450원</option>
+        <option value="claude-sonnet-5-5">Sonnet 5.5 · 균형 · 10분 통화 약 230원</option>
+        <option value="claude-haiku-5-5">Haiku 5.5 · 가장 빠름 · 10분 통화 약 10원</option>
+      </select></label>
+      <p class="muted small">이번 달 사용: ${(() => { const m = store.usage[monthKey()]; return m ? `${m.calls}회 · 입력 ${m.input.toLocaleString()} / 출력 ${m.output.toLocaleString()} 토큰 · ${won(m.cost)}` : '아직 없음'; })()}<br>(이 기기에서 쓴 것만 계산한 추정치. 정확한 금액은 Console의 Usage에서 확인)</p>
+    </div>
+    <div class="card">
+      <h3>표시·음성</h3>
+      <label class="inline"><input type="checkbox" id="furi" ${s.furigana ? 'checked' : ''}> 후리가나 표시</label>
+      <label>읽기 속도 <span id="rateV">${s.rate}</span><input type="range" id="rate" min="0.5" max="1.2" step="0.05" value="${s.rate}"></label>
+      <label>일본어 음성<select id="voice"><option value="">자동 선택</option>${jaVoices.map(v => `<option ${v.name === s.voiceJa ? 'selected' : ''}>${escapeHTML(v.name)}</option>`).join('')}</select></label>
+      <button class="btn" id="testVoice">🔊 테스트: ビールを二つください</button>
+      <label>OK 기준 <span id="thV">${Math.round(s.threshold * 100)}%</span><input type="range" id="th" min="0.6" max="1" step="0.05" value="${s.threshold}"></label>
+      <p class="muted small">음성인식 결과와 목표 문장의 가나가 이 비율 이상 같으면 OK.</p>
+      <label>말 끝 대기 시간 <span id="silV">${s.silence}초</span><input type="range" id="sil" min="1" max="4" step="0.5" value="${s.silence}"></label>
+      <p class="muted small">이 시간 동안 조용하면 말이 끝난 걸로 보고 채점해요. 생각하며 천천히 말한다면 늘리세요. 다 말했으면 🎤 버튼을 다시 눌러 바로 채점할 수도 있어요.</p>
+    </div>
+    <div class="card"><h3>데이터</h3><button class="btn danger" id="reset">진도·복습·오답 기록 초기화</button></div>
+    <p class="muted small center">설정은 바로 저장돼요.</p>`);
+  $('#model').value = s.model;
+  $('#apiKey').onchange = e => { s.apiKey = e.target.value.trim(); save(); };
+  $('#model').onchange = e => { s.model = e.target.value; save(); };
+  $('#furi').onchange = e => { s.furigana = e.target.checked; save(); applyFurigana(); };
+  $('#rate').oninput = e => { s.rate = Number(e.target.value); $('#rateV').textContent = s.rate; save(); };
+  $('#voice').onchange = e => { s.voiceJa = e.target.value; save(); };
+  $('#testVoice').onclick = () => say('ビールを二[ふた]つください。');
+  $('#th').oninput = e => { s.threshold = Number(e.target.value); $('#thV').textContent = Math.round(s.threshold * 100) + '%'; save(); };
+  $('#sil').oninput = e => { s.silence = Number(e.target.value); $('#silV').textContent = s.silence + '초'; save(); };
+  $('#reset').onclick = () => {
+    if (confirm('진도, 복습 카드, 오답 기록을 모두 지울까요? 되돌릴 수 없어요.')) {
+      store.progress = {}; store.cards = []; store.stats = {}; store.heard = {}; store.drillPage = {}; save(); go('');
+    }
+  };
+}
+
+route();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js');
