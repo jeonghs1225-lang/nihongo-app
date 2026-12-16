@@ -68,6 +68,8 @@ export function merge(a, b) {
       const k = keyOf(x), p = m.get(k);
       if (!p) m.set(k, x);
       else m.set(k, { ...p, ...x, at: Math.min(p.at, x.at), ...((p.memoAt || 0) > (x.memoAt || 0) ? { memo: p.memo, memoAt: p.memoAt } : {}) });
+      // 단어장: 과별 예문 목록은 합집합
+      if (p.srcs || x.srcs) { const s = new Map(); [...(p.srcs || []), ...(x.srcs || [])].forEach(e => s.set(e.lid, e)); m.get(k).srcs = [...s.values()]; }
     }
     return [...m.values()].filter(x => !(o.deleted[prefix + keyOf(x)] > (x.at || 0))).sort((x, y) => (y.at || 0) - (x.at || 0));
   };

@@ -7,6 +7,14 @@ const KANJI = /[一-鿿々]/;
 
 export function toSurface(src) { return src.replace(RUBY_RE, '$1'); }
 export function toReading(src) { return src.replace(RUBY_RE, '$2'); }
+// 읽어주기용: 음성 엔진이 한자를 다른 음으로 읽는 경우(十→じゅう, 歯→し, 明日→あす)는 가나로 바꿔서 읽힘
+const TTS_KANA = {
+  '十[とお]': 'とお', '二十歳[はたち]': 'はたち', '明日[あした]': 'あした', '何[なん]': 'なん', '何[なに]': 'なに',
+  '歯[は]': 'ハ', '手[て]': 'テ', '人[ひと]': 'ひと', '一人[ひとり]': 'ひとり', '来[こ]': 'こ', '後[うし]': 'うし', '上[うえ]': 'うえ', '下[した]': 'した',
+};
+export function toSpeech(src) {
+  return toSurface(src.replace(RUBY_RE, (m) => TTS_KANA[m] ?? m));
+}
 export function toRubyHTML(src) {
   return escapeHTML(src).replace(RUBY_RE, '<ruby>$1<rt>$2</rt></ruby>');
 }

@@ -181,3 +181,19 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .vex .jp { font-size: 1.05rem; } .vex .btn { margin-right: 6px; }
 .card.vocab.hide .vmean, .card.vocab.hide .vex .ko { filter: blur(6px); }
 .card.rules p { margin: 6px 0; font-size: .92rem; }
+
+/* 5차: 단어 칩 양식 통일, 연습 버튼, 단어장 예문 여러 개, 단어 시험 */
+.wchip b { font-weight: 700; } .wchip small { margin-left: 4px; font-size: .78rem; }
+.btn.practice { background: var(--bg); }
+.grade.practice-tag { color: var(--muted); font-size: .85rem; font-weight: 600; }
+.vex + .vex { margin-top: 6px; }
+.vex .src { font-size: .75rem; color: var(--muted); margin-left: 4px; }
+.quiz-q { font-size: 2rem; text-align: center; margin: 18px 0 6px; }
+.quiz-q small { display: block; font-size: .95rem; color: var(--muted); margin-top: 4px; }
+.quiz-opts { display: grid; gap: 8px; margin: 14px 0; }
+.quiz-opts .btn { padding: 14px; font-size: 1.1rem; }
+.quiz-opts .btn.right { background: #e3f6e6; border-color: #6cc07a; }
+.quiz-opts .btn.wrong { background: #fde6e6; border-color: #e08a8a; }
+@media (prefers-color-scheme: dark) { .quiz-opts .btn.right { background: #1d3a22; } .quiz-opts .btn.wrong { background: #3d1e1e; } }
+.cue { color: var(--muted); }
+.speak-row .btn { flex: 1; min-width: 0; white-space: nowrap; }

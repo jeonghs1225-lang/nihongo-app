@@ -4,7 +4,7 @@ import { EXTRA } from './lessons-extra.js';
 import { FORMS } from './forms.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
 import {
-  toSurface, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
+  toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
   speak, stopSpeaking, listen, stopListening, recognitionSupported, voicesFor,
 } from './speech.js';
 import { askInLesson, conversationSystem, conversationTurn, setUsageHook } from './tutor.js';
@@ -51,7 +51,7 @@ const lessonLabel = l => `레벨 ${l.level} · ${lessonNum(l)}과`;
 const DRILL_PAGE = 4;     // 바꿔 말하기 한 번에 보여줄 문장 수
 const DRILL_NEED = 4;     // 완료에 필요한 바꿔 말하기 OK 수
 const DONE_AT = 0.8;      // 학습량 80% 이상이면 완료
-const WRONG_AT = 2 / 3;   // 정확도 67% 미만이면 오답 노트 (1번 틀리면 이후 2번 연속 맞혀야 빠짐)
+const WRONG_AT = 0.8;     // 정확도 80% 미만이면 오답 노트 (1번 틀리면 이후 4번 맞혀야 빠짐)
 
 // 예문(대화는 줄 단위로 펼침) · 따라 말하기 · 바꿔 말하기를 같은 모양으로
 function lessonItems(l) {
@@ -118,8 +118,8 @@ function afterProgress(lid) {
 }
 
 const main = document.getElementById('main');
-const say = (text, lang = 'ja') => speak(lang === 'ja' ? toSurface(text) : text, { lang, rate: S().rate, voiceName: lang === 'ja' ? S().voiceJa : '' });
-const sayslow = text => speak(toSurface(text), { rate: Math.max(0.5, S().rate - 0.15), voiceName: S().voiceJa });
+const say = (text, lang = 'ja') => speak(lang === 'ja' ? toSpeech(text) : text, { lang, rate: S().rate, voiceName: lang === 'ja' ? S().voiceJa : '' });
+const sayslow = text => speak(toSpeech(text), { rate: Math.max(0.5, S().rate - 0.15), voiceName: S().voiceJa });
 const hear = (opts = {}) => listen({ silenceMs: S().silence * 1000, ...opts });
 const applyFurigana = () => document.body.classList.toggle('no-furi', !S().furigana);
 applyFurigana();
@@ -147,6 +147,7 @@ function route() {
   if (name === 'settings') return settingsScreen();
   if (name === 'saved') return savedScreen();
   if (name === 'vocab') return vocabScreen();
+  if (name === 'vquiz') return vquizScreen();
   if (name === 'forms') return formsScreen(a);
   homeScreen();
 }
@@ -168,40 +169,73 @@ function toggleSaved(item) {
 }
 
 // ---------- 단어장 ----------
-const isVocab = w => store.vocab.some(x => x.w === w);
-// 단어가 들어간 예문 찾기 (같은 과 → 다른 과 순서)
-function findExample(w, lid) {
+// 한 단어를 여러 과에서 저장하면 과마다 그 과의 예문을 하나씩 모음: { w, r, m, lid, srcs: [{ lid, jp, ko }] }
+let chipLid = null; // 지금 보고 있는 과 (단어 칩의 ☆ 상태는 과마다 따로)
+const vocabOf = w => store.vocab.find(x => x.w === w);
+const isVocab = (w, lid = chipLid) => { const v = vocabOf(w); return !!v && (!lid || v.srcs.some(s => s.lid === lid)); };
+// 단어가 실제로 들어간 예문 찾기: ① 그 단어를 단어 목록(w)에 가진 문장 ② 한자+읽기가 같은 문장 ③ 표기가 같은 문장
+function findExampleIn(l, w, r) {
+  const it = lessonItems(l);
+  const items = [...it.ex, ...it.follow, ...it.drills];
+  const byList = items.find(x => (x.w || []).some(y => y[0] === w));
+  if (byList) return byList;
+  const jpOf = x => x.jp;
+  if (/\[/.test(w)) {
+    const stem = w.replace(/[ぁ-ん]+$/, '');                 // 磨[みが]く → 磨[みが]
+    const hit = items.find(x => jpOf(x).includes(stem));
+    if (hit) return hit;
+  }
+  if (r && !r.includes('/')) {                               // 한자 칩: 学生 + がくせい → 学生[がくせい]
+    const hit = items.find(x => jpOf(x).includes(`${w}[${r}]`));
+    if (hit) return hit;
+  }
   let stem = toSurface(w);
   if (/[一-鿿]/.test(stem)) stem = stem.replace(/[ぁ-ん]+$/, '') || stem;
   else if (stem.length > 2) stem = stem.replace(/[るうくすつむぶぐぬ]$/, '');
-  const order = [lessonOf(lid), ...ALL.filter(l => l.id !== lid)].filter(Boolean);
-  for (const l of order) {
-    const it = lessonItems(l);
-    const hit = [...it.ex, ...it.follow, ...it.drills].find(x => toSurface(x.jp).includes(stem));
-    if (hit) return { jp: hit.jp, ko: hit.ko };
-  }
-  return null;
+  return items.find(x => toSurface(x.jp).includes(stem)) || null;
 }
+function vocabSrc(w, r, lid) {
+  const order = [lessonOf(lid), ...ALL.filter(l => l.id !== lid)].filter(Boolean);
+  for (const l of order) { const hit = findExampleIn(l, w, r); if (hit) return { lid, jp: hit.jp, ko: hit.ko }; }
+  return { lid, jp: '', ko: '' };
+}
+// 예전 형식(ex 하나) → srcs로 옮기면서 예문을 새 기준으로 다시 찾음
+const fixVocab = () => store.vocab.forEach(v => { if (!v.srcs) { v.srcs = [vocabSrc(v.w, v.r, v.lid)]; delete v.ex; } });
+fixVocab();
+// 반환: 이 과 기준으로 저장됨(true) / 빠짐(false)
 function toggleVocab(w, m, lid, r = '') {
-  const i = store.vocab.findIndex(x => x.w === w);
-  if (i >= 0) { store.vocab.splice(i, 1); store.deleted['v:' + w] = Date.now(); }
-  else store.vocab.unshift({ w, r, m, lid, ex: findExample(w, lid), at: Date.now() });
+  const v = vocabOf(w);
+  let on;
+  if (!v) { store.vocab.unshift({ w, r, m, lid, srcs: [vocabSrc(w, r, lid)], at: Date.now() }); on = true; }
+  else if (v.srcs.some(s => s.lid === lid)) {
+    v.srcs = v.srcs.filter(s => s.lid !== lid);
+    if (!v.srcs.length) { store.vocab.splice(store.vocab.indexOf(v), 1); store.deleted['v:' + w] = Date.now(); }
+    on = false;
+  } else { v.srcs.push(vocabSrc(w, r, lid)); on = true; }
   save();
-  return i < 0;
+  return on;
+}
+function removeVocab(w) {
+  const i = store.vocab.findIndex(x => x.w === w);
+  if (i >= 0) { store.vocab.splice(i, 1); store.deleted['v:' + w] = Date.now(); save(); }
 }
 // 단어 칩: 탭하면 발음, ☆는 단어장 저장
 function wordChip(w, m, { r = '', say: sayText = '', cls = '' } = {}) {
   const on = isVocab(w);
-  const label = r ? `<b>${escapeHTML(w)}</b><small>${escapeHTML(r)} · ${escapeHTML(m)}</small>` : `${toRubyHTML(w)} <small>${escapeHTML(m)}</small>`;
-  return `<span class="chip wchip ${cls}" data-say="${escapeHTML(sayText || w)}" data-w="${escapeHTML(w)}" data-m="${escapeHTML(m)}" data-r="${escapeHTML(r)}">${label}<button class="wstar ${on ? 'on' : ''}" title="단어장에 저장">${on ? '★' : '☆'}</button></span>`;
+  // 예문 분석의 한자 칩과 같은 모양: 굵은 단어 + 작은 글씨로 (읽기 ·) 뜻
+  const surf = toSurface(w), read = r || (surf !== w ? toReading(w) : '');
+  const label = `<b>${escapeHTML(r ? w : surf)}</b><small>${read ? escapeHTML(read) + ' · ' : ''}${escapeHTML(m)}</small>`;
+  // 발음은 가나로 읽힘 (단어 하나만 읽으면 음성 엔진이 歯를 し로 읽는 식의 오류가 생김)
+  return `<span class="chip wchip ${cls}" data-say="${escapeHTML(sayText || toReading(w))}" data-w="${escapeHTML(w)}" data-m="${escapeHTML(m)}" data-r="${escapeHTML(r)}">${label}<button class="wstar ${on ? 'on' : ''}" title="단어장에 저장">${on ? '★' : '☆'}</button></span>`;
 }
 function bindWordChips(root, lid) {
   $$('.wchip .wstar', root).forEach(b => b.onclick = e => {
     e.stopPropagation();
     const c = b.parentElement;
+    const had = !!vocabOf(c.dataset.w);
     const on = toggleVocab(c.dataset.w, c.dataset.m, lid, c.dataset.r);
     b.classList.toggle('on', on); b.textContent = on ? '★' : '☆';
-    toast(on ? '📒 단어장에 저장했어요' : '단어장에서 뺐어요');
+    toast(on ? (had ? '📒 이 과의 예문도 단어장에 추가했어요' : '📒 단어장에 저장했어요') : vocabOf(c.dataset.w) ? '이 과의 예문만 뺐어요' : '단어장에서 뺐어요');
   });
 }
 const wordBank = (title, words, lid) => `<div class="card words"><div class="small muted">${title} · 탭하면 발음, ☆는 단어장에 저장</div>
@@ -226,22 +260,23 @@ function showPastState(root, lid) {
 
 // ---------- 공통: 문장 카드 + 발음 체크 ----------
 // koMode: 'show' 뜻 항상 보임 / 'play' 🔊 누르면 보임 / 'grade' 채점 후 보임
-function sentenceCard(jp, ko, { hideJp = false, idx = '', hint = null, koMode = 'show', sp = '', ctx = '', note = '', kind = '', acc = '', noStar = false } = {}) {
+function sentenceCard(jp, ko, { hideJp = false, idx = '', hint = null, koMode = 'show', sp = '', ctx = '', note = '', kind = '', acc = '', noStar = false, koRuby = false, practice = true } = {}) {
   const koPh = { play: '🔊를 누르면 뜻이 보여요', grade: '말하고 나면 뜻이 보여요' }[koMode];
   const saved = isSaved(jp);
   return `<div class="card sentence ${sp ? 'line' : ''}" data-jp="${escapeHTML(jp)}" data-ko="${escapeHTML(ko)}" data-sp="${sp}" data-ctx="${escapeHTML(ctx)}" data-kind="${kind}">
     ${idx !== '' ? `<span class="idx">${idx}</span>` : ''}
     ${ctx ? `<div class="ctx muted small">${escapeHTML(ctx)}</div>` : ''}
     <div class="jp-row">${sp ? `<span class="sp sp-${sp}">${sp}</span>` : ''}<div class="jp ${hideJp ? 'hidden-jp' : ''}">${toRubyHTML(jp)}</div></div>
-    <div class="ko">${koPh ? `<span class="ko-ph">${koPh}</span><span class="ko-txt" hidden>${escapeHTML(ko)}</span>` : escapeHTML(ko)}</div>
-    ${hint ? `<div class="chips hint-chips" hidden>${hint.map(([w, m]) => `<button class="chip" data-say="${escapeHTML(w)}">${toRubyHTML(w)} <small>${escapeHTML(m)}</small></button>`).join('')}</div>` : ''}
+    <div class="ko">${koPh ? `<span class="ko-ph">${koPh}</span><span class="ko-txt" hidden>${koRuby ? toRubyHTML(ko) : escapeHTML(ko)}</span>` : koRuby ? `<span class="cue">${toRubyHTML(ko)}</span>` : escapeHTML(ko)}</div>
+    ${hint ? `<div class="chips hint-chips" hidden>${hint.map(([w, m]) => `<button class="chip" data-say="${escapeHTML(toReading(w))}">${toRubyHTML(w)} <small>${escapeHTML(m)}</small></button>`).join('')}</div>` : ''}
     <div class="row">
       <button class="btn icon play" title="듣기">🔊</button>
       <button class="btn icon slow" title="천천히">🐢</button>
-      <button class="btn mic">🎤 말하기</button>
+      ${practice ? '' : '<button class="btn mic">🎤 말하기</button>'}
       <button class="btn icon ask" title="이 문장에 대해 질문">❓</button>
       ${noStar ? '' : `<button class="btn icon star ${saved ? 'on' : ''}" title="모은 문장에 저장">${saved ? '★' : '☆'}</button>`}
     </div>
+    ${practice ? '<div class="row speak-row"><button class="btn practice" title="점수·기록 없이 연습">🗣 연습</button><button class="btn mic">🎤 채점</button></div>' : ''}
     ${hint || hideJp ? `<div class="row">${hint ? '<button class="btn ghost hintBtn">💡 단어 힌트</button>' : ''}${hideJp ? '<button class="btn ghost reveal">정답 보기</button>' : ''}</div>` : ''}
     ${acc ? `<div class="acc small muted">${acc}</div>` : ''}
     <div class="result"></div>
@@ -278,7 +313,15 @@ function bindSentenceCards({ onGraded = null, root = main, lid = null, koMode = 
       btn.classList.toggle('on', on); btn.textContent = on ? '★' : '☆';
       toast(on ? '⭐ 모은 문장에 저장했어요' : '모은 문장에서 뺐어요');
     };
+    const pr = $('.practice', card);
+    if (pr) pr.onclick = async () => {
+      // 연습: 들린 문장과 틀린 글자는 보여주지만, 점수·정확도 기록·완료 진도에는 넣지 않음
+      if ($('.mic', card).classList.contains('listening')) return;
+      const r = await attempt(jp, pr, $('.result', card), { practice: true });
+      if (r) revealKo(card);
+    };
     $('.mic', card).onclick = async () => {
+      if (pr && pr.classList.contains('listening')) return;
       const r = await attempt(jp, $('.mic', card), $('.result', card));
       if (!r) return;
       revealKo(card);
@@ -288,7 +331,8 @@ function bindSentenceCards({ onGraded = null, root = main, lid = null, koMode = 
   });
 }
 
-async function attempt(target, btn, resultEl) {
+async function attempt(target, btn, resultEl, { practice = false } = {}) {
+  const idle = btn.textContent;
   if (btn.classList.contains('listening')) { stopListening(); return null; }
   // 침묵 감지로 채점이 막 끝난 순간에 "끝내기" 탭이 들어오면 새 녹음이 시작돼 결과가 지워지던 문제 방지
   if (Date.now() - (Number(btn.dataset.doneAt) || 0) < 1200) return null;
@@ -300,7 +344,7 @@ async function attempt(target, btn, resultEl) {
     resultEl.style.opacity = '';
     if (!alternatives.length) { resultEl.innerHTML = '<div class="grade ng">잘 못 들었어요. 다시 말해 보세요.</div>'; return null; }
     const r = scoreAttempt(target, alternatives, S().threshold);
-    resultEl.innerHTML = resultHTML(r);
+    resultEl.innerHTML = practice ? practiceHTML(r) : resultHTML(r);
     return r;
   } catch (e) {
     resultEl.innerHTML = `<div class="grade ng">${escapeHTML(e.message)}</div>`;
@@ -308,8 +352,14 @@ async function attempt(target, btn, resultEl) {
   } finally {
     resultEl.style.opacity = '';
     btn.dataset.doneAt = Date.now();
-    btn.classList.remove('listening'); btn.textContent = '🎤 말하기';
+    btn.classList.remove('listening'); btn.textContent = idle;
   }
+}
+function practiceHTML(r) {
+  const kana = [...r.expKana].map((c, i) => r.marks[i] === 'miss' ? `<span class="miss">${escapeHTML(c)}</span>` : escapeHTML(c)).join('');
+  return `<div class="grade practice-tag">🗣 연습 · 기록되지 않아요</div>
+    <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b></div>
+    <div class="kana">목표 발음: ${kana}${r.marks.includes('miss') ? ' <span class="muted">(빨간 글자를 확인)</span>' : ' ✓'}</div>`;
 }
 
 function resultHTML(r) {
@@ -412,6 +462,7 @@ function exampleBlock(e, i) {
 function lessonScreen(id, step) {
   const lesson = lessonOf(id);
   if (!lesson) return go('');
+  chipLid = id;
   afterProgress(id); // 다른 화면(복습 등)에서 쌓인 기록으로 완료됐을 수도 있음
   step = Math.min(Math.max(step, 0), STEPS.length - 1);
   store.lastStep[id] = step; save();
@@ -437,7 +488,7 @@ function lessonScreen(id, step) {
     const pastDialogs = lesson.review ? LEVELS[lesson.level - 1].lessons.filter(l => l !== lesson).flatMap(l => l.examples.filter(e => e.lines).map(e => ({ e, l }))) : [];
     body = `<div class="card words"><div class="small muted">이번 과의 한자 · 탭하면 발음, ☆는 단어장에 저장</div>
         <div class="chips">${lesson.kanji.map(([k, r, m]) => wordChip(k, m, { r, say: r.split('/')[0], cls: 'kanji' })).join('')}</div></div>
-      <p class="guide">🔊를 누르면 발음과 함께 뜻이 나와요. 예문 아래 📌에 그 문장의 구문 분석이 있어요.</p>
+      <p class="guide">🔊를 누르면 발음과 함께 뜻이 나와요. 예문 아래 📌에 그 문장의 구문 분석이 있어요.<br>🗣 연습은 점수·기록 없이 몇 번이든, 🎤 채점은 진도와 오답 노트에 기록돼요.</p>
       ${lesson.examples.map(exampleBlock).join('')}
       <div class="card"><h3>이번 과 핵심 정리</h3>
         ${lesson.points.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${rubyInHTML(t)}</p>`).join('')}</div>
@@ -462,9 +513,9 @@ function lessonScreen(id, step) {
     const accText = x => { const s = statOf(id, x.jp); return `정확도 ${s.ok}/${s.n} (${Math.round(s.ok / s.n * 100)}%)`; };
     const label = { ex: '예문', follow: '따라 말하기', drill: '바꿔 말하기' };
     body = items.length
-      ? `<p class="guide">정확도가 67%(3번 중 2번) 미만인 문장을 모았어요. OK를 받아 67% 이상이 되면 빠져요.</p>
+      ? `<p class="guide">정확도가 80% 미만인 문장을 모았어요. OK를 받아 80% 이상이 되면 빠져요. (한 번 틀리면 4번 더 맞혀야 빠져요)</p>
         ${items.map(x => sentenceCard(x.jp, x.ko, { hideJp: x.kind === 'drill', kind: x.kind, ctx: x.ctx, sp: x.sp, idx: label[x.kind], acc: accText(x) })).join('')}`
-      : `<div class="card center"><div class="big-emoji">👍</div><p>틀린 문장이 없어요.</p><p class="muted small">예문·따라 말하기·바꿔 말하기에서 정확도가 67% 미만인 문장이 여기에 모여요.</p></div>`;
+      : `<div class="card center"><div class="big-emoji">👍</div><p>틀린 문장이 없어요.</p><p class="muted small">예문·따라 말하기·바꿔 말하기에서 정확도가 80% 미만인 문장이 여기에 모여요.</p></div>`;
   }
 
   render(`${head}${stepper}${body}${nav}
@@ -550,40 +601,109 @@ function savedScreenKeepScroll() { const y = window.scrollY; savedScreen(); wind
 
 // ---------- 단어장 ----------
 let vocabHide = false;
+const vocabWordHTML = x => { const surf = toSurface(x.w), read = x.r || (surf !== x.w ? toReading(x.w) : ''); return `${escapeHTML(x.r ? x.w : surf)}${read ? ` <small class="muted">${escapeHTML(read)}</small>` : ''}`; };
+const vocabSay = x => (x.r ? x.r.split('/')[0] : toReading(x.w));
 function vocabScreen() {
   const list = store.vocab;
   if (!list.length) {
     render(`<h1>📒 단어장</h1><div class="card center"><div class="big-emoji">📒</div>
-      <p>아직 저장한 단어가 없어요.</p><p class="muted small">수업의 한자·단어 모음에서 단어 옆 ☆를 누르면, 그 단어가 쓰인 예문과 함께 여기에 저장돼요.</p></div>`);
+      <p>아직 저장한 단어가 없어요.</p><p class="muted small">수업의 한자·단어 모음에서 단어 옆 ☆를 누르면, 그 단어가 쓰인 예문과 함께 여기에 저장돼요. 다른 과에서 같은 단어를 또 저장하면 그 과의 예문이 아래에 더해져요.</p></div>`);
     return;
   }
   render(`<h1>📒 단어장 <span class="muted small">${list.length}개</span></h1>
+    <button class="btn primary wide" id="vQuiz">📝 단어 시험 보기</button>
     <div class="row"><button class="btn ${vocabHide ? 'primary' : ''}" id="vHide">뜻 가리기</button><button class="btn ${vocabHide ? '' : 'primary'}" id="vShow">뜻 보기</button></div>
     <p class="guide">${vocabHide ? '뜻을 떠올려 보고 카드를 눌러 확인하세요.' : '단어를 누르면 발음, 예문 🔊로 예문을 들어요.'}</p>
-    ${list.map((x, i) => {
-      const l = lessonOf(x.lid);
-      const word = x.r ? `${escapeHTML(x.w)} <small class="muted">${escapeHTML(x.r)}</small>` : toRubyHTML(x.w);
-      return `<div class="card vocab ${vocabHide ? 'hide' : ''}" data-i="${i}">
-        <div class="vrow"><button class="vword" data-say="${escapeHTML(x.r || x.w)}">${word}</button>
+    ${list.map((x, i) => `<div class="card vocab ${vocabHide ? 'hide' : ''}" data-i="${i}">
+        <div class="vrow"><button class="vword">${vocabWordHTML(x)}</button>
           <span class="vmean">${escapeHTML(x.m)}</span>
-          <button class="btn icon vdel ${'on'}" title="단어장에서 빼기">★</button></div>
-        ${x.ex ? `<div class="vex"><button class="btn icon tiny vexplay">🔊</button><span class="jp">${toRubyHTML(x.ex.jp)}</span><div class="ko small">${escapeHTML(x.ex.ko)}</div></div>` : ''}
-        ${l ? `<div class="small muted">${lessonLabel(l)}</div>` : ''}
-      </div>`;
-    }).join('')}`);
+          <button class="btn icon vdel on" title="단어장에서 빼기">★</button></div>
+        ${x.srcs.filter(e => e.jp).map((e, j) => { const l = lessonOf(e.lid); return `<div class="vex"><button class="btn icon tiny vexplay" data-j="${j}">🔊</button><span class="jp">${toRubyHTML(e.jp)}</span>${l ? `<span class="src">${lessonLabel(l)}</span>` : ''}<div class="ko small">${escapeHTML(e.ko)}</div></div>`; }).join('')}
+      </div>`).join('')}`);
+  $('#vQuiz').onclick = () => go('vquiz');
   $('#vHide').onclick = () => { vocabHide = true; vocabScreen(); };
   $('#vShow').onclick = () => { vocabHide = false; vocabScreen(); };
   $$('.vocab').forEach(card => {
     const x = list[card.dataset.i];
+    const exs = x.srcs.filter(e => e.jp);
     card.onclick = () => card.classList.remove('hide');
-    $('.vword', card).onclick = e => { e.stopPropagation(); card.classList.remove('hide'); say(x.r || x.w); };
-    const p = $('.vexplay', card); if (p) p.onclick = e => { e.stopPropagation(); say(x.ex.jp); };
+    $('.vword', card).onclick = e => { e.stopPropagation(); card.classList.remove('hide'); say(vocabSay(x)); };
+    $$('.vexplay', card).forEach(p => p.onclick = e => { e.stopPropagation(); say(exs[p.dataset.j].jp); });
     $('.vdel', card).onclick = e => {
       e.stopPropagation();
-      toggleVocab(x.w, x.m, x.lid, x.r); toast('단어장에서 뺐어요');
+      removeVocab(x.w); toast('단어장에서 뺐어요');
       const y = window.scrollY; vocabScreen(); window.scrollTo(0, y);
     };
   });
+}
+
+// ---------- 단어 시험 (3지선다) ----------
+// 음성인식은 단어 하나만 말하면 동음이의어·짧은 단어(は, 歯, 葉)를 구분하지 못해 오채점이 많아 선택형으로.
+const QUIZ_N = 10;
+let quizMode = 'jk'; // jk: 일본어 보고 뜻 고르기 / kj: 뜻 보고 일본어 고르기
+const shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+// 단어장이 3개 미만이면 수업 단어로 오답 선택지를 채움
+function quizPool() {
+  const m = new Map();
+  ALL.forEach(l => {
+    l.kanji.forEach(([k, r, mm]) => m.set(k, { w: k, r, m: mm }));
+    [...l.drills, ...l.follow].forEach(d => (d.w || []).forEach(([w, mm]) => m.has(w) || m.set(w, { w, r: '', m: mm })));
+  });
+  return [...m.values()];
+}
+function vquizScreen() {
+  const list = store.vocab;
+  if (!list.length) { render(`<h1>📝 단어 시험</h1><div class="card center"><div class="big-emoji">📒</div><p>단어장에 단어를 먼저 저장해 주세요.</p></div>`); return; }
+  render(`<h1>📝 단어 시험</h1>
+    <p class="muted">단어장의 ${list.length}개 단어 중 무작위로 ${Math.min(QUIZ_N, list.length)}문제. 보기 3개 중 고르세요.</p>
+    <div class="card"><button class="btn wide ${quizMode === 'jk' ? 'primary' : ''}" data-m="jk">🇯🇵 → 🇰🇷 일본어 보고 뜻 고르기</button>
+      <button class="btn wide ${quizMode === 'kj' ? 'primary' : ''}" data-m="kj" style="margin-top:8px">🇰🇷 → 🇯🇵 뜻 보고 일본어 고르기</button></div>
+    <button class="btn primary wide" id="qStart">시작</button>`);
+  $$('[data-m]').forEach(b => b.onclick = () => { quizMode = b.dataset.m; vquizScreen(); });
+  $('#qStart').onclick = () => runQuiz(quizMode);
+}
+function runQuiz(mode) {
+  const qs = shuffle(store.vocab).slice(0, QUIZ_N);
+  const pool = [...store.vocab, ...quizPool().filter(p => !vocabOf(p.w))];
+  const wrong = [];
+  let score = 0;
+  const show = i => {
+    if (i >= qs.length) {
+      render(`<div class="card center"><div class="big-emoji">${score === qs.length ? '🎉' : '📝'}</div><h2>${qs.length}문제 중 ${score}개 정답</h2>
+        ${wrong.length ? `<p class="muted small">틀린 단어</p><div class="chips" style="justify-content:center">${wrong.map(x => `<span class="chip"><b>${vocabWordHTML(x)}</b> <small>${escapeHTML(x.m)}</small></span>`).join('')}</div>` : ''}
+        <div class="row center"><button class="btn primary" id="again">한 번 더</button><button class="btn" id="toV">단어장</button></div></div>`);
+      $('#again').onclick = () => runQuiz(mode); $('#toV').onclick = () => go('vocab');
+      return;
+    }
+    const q = qs[i];
+    const others = shuffle(pool.filter(p => p.w !== q.w && p.m !== q.m && toSurface(p.w) !== toSurface(q.w)));
+    const opts = shuffle([q, ...others.slice(0, 2)]);
+    const ex = q.srcs.find(e => e.jp);
+    render(`<div class="muted small">${i + 1} / ${qs.length} · ${mode === 'jk' ? '뜻 고르기' : '일본어 고르기'} · 정답 ${score}</div>
+      <div class="card">
+        <div class="quiz-q">${mode === 'jk' ? `<b>${escapeHTML(q.r ? q.w : toSurface(q.w))}</b><small class="qread" hidden>${escapeHTML(q.r || toReading(q.w))}</small>` : escapeHTML(q.m)}</div>
+        ${mode === 'jk' ? '<div class="row center"><button class="btn icon" id="qSay">🔊</button></div>' : ''}
+        <div class="quiz-opts">${opts.map((o, j) => `<button class="btn" data-j="${j}">${mode === 'jk' ? escapeHTML(o.m) : vocabWordHTML(o)}</button>`).join('')}</div>
+        <div id="qEx"></div>
+      </div>
+      <div class="nav"><span></span><button class="btn primary" id="qNext" hidden>다음 →</button></div>`);
+    if ($('#qSay')) $('#qSay').onclick = () => say(vocabSay(q));
+    let answered = false;
+    $$('.quiz-opts .btn').forEach(b => b.onclick = () => {
+      if (answered) return; answered = true;
+      const o = opts[b.dataset.j], ok = o.w === q.w;
+      if (ok) score++; else { b.classList.add('wrong'); wrong.push(q); }
+      $$('.quiz-opts .btn').forEach(x => { if (opts[x.dataset.j].w === q.w) x.classList.add('right'); });
+      const rd = $('.qread'); if (rd) rd.hidden = false;
+      $('#qEx').innerHTML = `<div class="grade ${ok ? 'ok' : 'ng'}">${ok ? '✅ 정답!' : '🔴 오답'}</div>
+        <div class="heard"><b>${vocabWordHTML(q)}</b> = ${escapeHTML(q.m)}</div>
+        ${ex ? `<div class="vex"><span class="jp">${toRubyHTML(ex.jp)}</span><div class="ko small">${escapeHTML(ex.ko)}</div></div>` : ''}`;
+      say(vocabSay(q));
+      $('#qNext').hidden = false;
+    });
+    $('#qNext').onclick = () => show(i + 1);
+  };
+  show(0);
 }
 
 // ---------- 활용 연습 (て형·ない형·ます형·숫자) ----------
@@ -601,7 +721,7 @@ function formsScreen(fid) {
     <div class="card rules"><h3>${f.title} 만들기 <span class="muted small">${f.sub}</span></h3>
       ${f.rules.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${escapeHTML(t)}</p>`).join('')}</div>
     <p class="guide">회색 줄의 원래 형태(사전형)를 보고 바꿔서 말해 보세요. 오른쪽 위는 그 동사의 그룹·규칙이에요. 모르면 "정답 보기", 틀리면 정답을 들려줘요.</p>
-    ${shown.map(x => sentenceCard(x.jp, `${toSurface(x.cue)} — ${x.ko}`, { hideJp: true, idx: x.g, kind: 'form', noStar: true })).join('')}
+    ${shown.map(x => sentenceCard(x.jp, `${x.cue} — ${x.ko}`, { hideJp: true, idx: x.g, kind: 'form', noStar: true, koRuby: true })).join('')}
     <button class="btn wide" id="moreForms">🔄 다른 ${FORM_PAGE}개 (${page + 1}/${pages}세트)</button>`);
   $$('.stepper [data-f]').forEach(b => b.onclick = () => go('forms/' + b.dataset.f));
   $('#moreForms').onclick = () => { store.ui[key] = page + 1; save(); formsScreen(f.id); };
@@ -671,7 +791,7 @@ function koQuestionModal(lesson, contextJp) {
       const r = await askInLesson({ apiKey: S().apiKey, model: S().model, lesson, question, context: context ? toSurface(context) : '' });
       out.innerHTML = `<div class="heard">질문: <b>${escapeHTML(question)}</b></div>
         <div class="tag">${r.intent === 'translate' ? '🔁 일본어로 바꾸기' : '❓ 질문'}</div>
-        ${r.intent === 'translate' && r.ja ? sentenceCard(r.ja, r.answer_ko) : `<div class="card ai"><p>${escapeHTML(r.answer_ko)}</p></div>`}`;
+        ${r.intent === 'translate' && r.ja ? sentenceCard(r.ja, r.answer_ko, { practice: false }) : `<div class="card ai"><p>${escapeHTML(r.answer_ko)}</p></div>`}`;
       bindSentenceCards({ root: out });
       if (r.intent === 'translate' && r.ja) say(r.ja);
       text.value = '';
@@ -708,7 +828,7 @@ function reviewScreen() {
     }
     const c = queue[i];
     render(`<div class="muted small">${i + 1} / ${queue.length} · 한국어 → 일본어로 말하기</div>
-      ${sentenceCard(c.jp, c.ko, { hideJp: true, hint: c.hint, sp: c.sp, ctx: c.ctx })}
+      ${sentenceCard(c.jp, c.ko, { hideJp: true, hint: c.hint, sp: c.sp, ctx: c.ctx, practice: false })}
       <div id="revTip" class="muted small"></div>
       <div class="nav"><span></span><button class="btn primary" id="nextCard">다음 →</button></div>`);
     let graded = null; // 첫 시도만 점수로 기록
@@ -947,7 +1067,7 @@ function settingsScreen() {
 }
 
 // 동기화: 앱을 열 때·화면을 떠날 때·공부한 뒤 15초 후
-initSync({ store, save, token: () => S().ghToken, onChanged: () => { if (!document.querySelector('.listening')) route(); } });
+initSync({ store, save, token: () => S().ghToken, onChanged: () => { fixVocab(); if (!document.querySelector('.listening')) route(); } });
 route();
 syncNow();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') syncNow(); });
