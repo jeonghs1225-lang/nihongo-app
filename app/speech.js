@@ -3,6 +3,7 @@
 
 // ---------- 루비 표기 처리 ----------
 const RUBY_RE = /([一-鿿々]+)\[([^\]]+)\]/g;
+const KANJI = /[一-鿿々]/;
 
 export function toSurface(src) { return src.replace(RUBY_RE, '$1'); }
 export function toReading(src) { return src.replace(RUBY_RE, '$2'); }
@@ -26,28 +27,41 @@ const DICT = new Map(Object.entries({
 }));
 const DIGIT_COUNTERS = { '1つ': 'ひとつ', '2つ': 'ふたつ', '3つ': 'みっつ', '4つ': 'よっつ', '5つ': 'いつつ', '一つ': 'ひとつ', '二つ': 'ふたつ', '三つ': 'みっつ', '四つ': 'よっつ', '五つ': 'いつつ' };
 
+// 한 한자에 읽기가 여러 개일 수 있음 (何 = なに/なん, 中 = なか/じゅう)
+const READINGS = new Map([...DICT].map(([k, v]) => [k, [v]]));
+READINGS.set('何', ['なに', 'なん']); READINGS.set('中', ['なか', 'じゅう', 'ちゅう']); READINGS.set('一', ['いち', 'ひと']);
+READINGS.set('寿司', ['すし']); READINGS.set('難', ['むずか']); READINGS.set('何時', ['いつ', 'なんじ']);
+
 // 수업 데이터의 漢字[よみ]를 모두 사전에 등록
 export function registerReadings(texts) {
   for (const t of texts) {
     for (const m of t.matchAll(RUBY_RE)) {
       const [, k, r] = m;
-      if (!DICT.has(k) || k.length > 1) DICT.set(k, r);
+      const list = READINGS.get(k) || [];
+      if (!list.includes(r)) READINGS.set(k, [...list, r]);
     }
   }
 }
-
-function kanjiToKana(text) {
+let sortedKeys = null;
+// 인식 문장 → 토큰: {c: 가나 한 글자} / {r: [읽기 후보]} (아는 한자) / {k: 글자 수} (모르는 한자 덩어리)
+function tokenize(text) {
   for (const [k, v] of Object.entries(DIGIT_COUNTERS)) text = text.split(k).join(v);
-  const keys = [...DICT.keys()].sort((a, b) => b.length - a.length);
-  let out = '';
+  if (!sortedKeys || sortedKeys.length !== READINGS.size) sortedKeys = [...READINGS.keys()].sort((a, b) => b.length - a.length);
+  const t = [];
   let i = 0;
   outer: while (i < text.length) {
-    for (const k of keys) {
-      if (text.startsWith(k, i)) { out += DICT.get(k); i += k.length; continue outer; }
+    if (KANJI.test(text[i])) {
+      for (const k of sortedKeys) if (text.startsWith(k, i)) { t.push({ r: READINGS.get(k).map(normalize) }); i += k.length; continue outer; }
+      if (t.length && t[t.length - 1].k) t[t.length - 1].k++; else t.push({ k: 1 });
+      i++; continue;
     }
-    out += text[i++];
+    const c = normalize(text[i++]);
+    for (const ch of c) t.push({ c: ch });
   }
-  return out;
+  return t;
+}
+function kanjiToKana(text) {
+  return tokenize(text).map(x => x.c ?? (x.r ? x.r[0] : '')).join('');
 }
 
 // 가타카나→히라가나, 문장부호·공백 제거, 장음은 유지
@@ -90,18 +104,74 @@ function diffMarks(exp, got) {
   return marks;
 }
 
+// 사전에 없는 한자 덩어리는 목표 가나 몇 글자(1자당 1~3, 가타카나 자리 제외)와 대응한다고 보고
+// 발음 부분만 비교한다. (예: 寿司 ↔ すし, 難しく ↔ むずかしく)
+// 목표 가나 각 글자가 원문에서 가타카나였는지 (외래어 자리는 한자가 대신할 수 없음)
+function katakanaMask(target) {
+  const mask = [];
+  let last = 0;
+  const push = (txt, kata) => { for (const c of txt) if (normalize(c)) mask.push(kata && /[ァ-ヶー]/.test(c)); };
+  for (const m of target.matchAll(RUBY_RE)) { push(target.slice(last, m.index), true); push(m[2], false); last = m.index + m[0].length; }
+  push(target.slice(last), true);
+  return mask;
+}
+function alignKana(exp, tok, kata = []) {
+  const n = exp.length, m = tok.length, INF = 1e9;
+  const d = Array.from({ length: n + 1 }, () => Array(m + 1).fill(INF));
+  const from = Array.from({ length: n + 1 }, () => Array(m + 1).fill(null));
+  d[0][0] = 0;
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
+    const cur = d[i][j]; if (cur === INF) continue;
+    const relax = (a, b, v, f) => { if (v < d[a][b]) { d[a][b] = v; from[a][b] = f; } };
+    if (i < n) relax(i + 1, j, cur + 1, ['del', i, j]);                 // 목표 글자 빠짐
+    if (j < m) {
+      const t = tok[j];
+      if (t.c !== undefined) {
+        relax(i, j + 1, cur + 1, ['ins', i, j]);                          // 군더더기 글자
+        if (i < n) relax(i + 1, j + 1, cur + (exp[i] === t.c ? 0 : 1), ['sub', i, j]);
+      } else if (t.r) {                                                   // 아는 한자: 읽기 후보 중 하나와 비교
+        relax(i, j + 1, cur + t.r[0].length, ['ins', i, j]);
+        t.r.forEach((rd, ri) => {
+          if (i + rd.length > n) return;
+          let miss = 0; for (let x = 0; x < rd.length; x++) if (exp[i + x] !== rd[x]) miss++;
+          relax(i + rd.length, j + 1, cur + miss, ['rd', i, j, ri]);
+        });
+      } else {
+        relax(i, j + 1, cur + t.k, ['ins', i, j]);
+        for (let k = 1; k <= 3 * t.k && i + k <= n && !kata[i + k - 1]; k++) relax(i + k, j + 1, cur + Math.max(0, t.k - k), ['kan', i, j]);
+      }
+    }
+  }
+  // 되짚어서 표시(marks)와 "들린 가나"를 만든다 (한자 덩어리 자리는 목표 가나로 채움)
+  const marks = Array(n).fill('ok');
+  let gotKana = '';
+  let i = n, j = m;
+  while (i > 0 || j > 0) {
+    const f = from[i][j]; if (!f) break;
+    const [op, pi, pj, ri] = f;
+    if (op === 'del') marks[pi] = 'miss';
+    else if (op === 'rd') { const rd = tok[pj].r[ri]; for (let x = 0; x < rd.length; x++) if (exp[pi + x] !== rd[x]) marks[pi + x] = 'miss'; gotKana = rd + gotKana; }
+    else if (op === 'sub') { if (exp[pi] !== tok[pj].c) marks[pi] = 'miss'; gotKana = tok[pj].c + gotKana; }
+    else if (op === 'kan') gotKana = exp.slice(pi, i) + gotKana;
+    else if (tok[pj].c !== undefined) gotKana = tok[pj].c + gotKana;
+    else if (tok[pj].r) gotKana = tok[pj].r[0] + gotKana;
+    i = pi; j = pj;
+  }
+  const cost = d[n][m];
+  return { score: 1 - cost / Math.max(n, gotKana.length, 1), marks, gotKana };
+}
+
 // target: 루비 표기 원문, alternatives: 인식 후보 문자열 배열
+// 표기(히라가나·가타카나·한자)와 상관없이 발음(가나)만 비교한다.
 export function scoreAttempt(target, alternatives, threshold = 0.85) {
   const expKana = normalize(toReading(target));
-  const expSurf = normalize(toSurface(target));
-  let best = { score: -1, heard: '', gotKana: '' };
+  const kata = katakanaMask(target);
+  let best = { score: -1, heard: '', gotKana: '', marks: [] };
   for (const alt of alternatives) {
-    const rawN = normalize(alt);
-    const gotKana = normalize(kanjiToKana(alt));
-    const s = Math.max(similarity(expKana, gotKana), similarity(expSurf, rawN));
-    if (s > best.score) best = { score: s, heard: alt, gotKana };
+    const r = alignKana(expKana, tokenize(alt), kata.length === expKana.length ? kata : []);
+    if (r.score > best.score) best = { ...r, heard: alt };
   }
-  const marks = diffMarks(expKana, best.gotKana);
+  const marks = best.marks;
   let grade = best.score >= threshold ? 'ok' : best.score >= threshold - 0.25 ? 'close' : 'ng';
   // 장음(ー)·촉음(っ)·발음(ん)·요음은 한 글자 차이로 뜻이 바뀌므로(ビール↔ビル) 틀리면 OK를 주지 않음
   const SPECIAL = /[ーっんゃゅょぁぃぅぇぉ]/;
@@ -111,7 +181,7 @@ export function scoreAttempt(target, alternatives, threshold = 0.85) {
     count(expKana, /ー/g) !== count(best.gotKana, /ー/g) ||
     count(expKana, /っ/g) !== count(best.gotKana, /っ/g));
   if (specialMiss && grade === 'ok') grade = 'close';
-  return { ...best, expKana, marks, grade, specialMiss };
+  return { score: best.score, heard: best.heard, gotKana: best.gotKana, expKana, marks, grade, specialMiss };
 }
 
 // 패턴(must 그룹) 포함 여부 검사
@@ -176,11 +246,22 @@ export function listen({ lang = 'ja', onInterim, silenceMs = 2000, startTimeoutM
     session = me;
 
     const text = () => [...segments, ...segFinals].map(a => a[0]).join('') + segInterim;
+    // 끝낼 때: 인식기를 멈추고, 멈춘 직후 도착하는 최종 결과를 잠깐(최대 0.8초) 기다렸다가 확정.
+    // 확정 후 도착하는 결과는 무시 (예전엔 이게 채점 화면을 덮어써서 결과가 순식간에 사라졌음)
+    let stopping = false, graceTimer = null;
     function finish() {
+      if (done || stopping) return;
+      stopping = true; clearInterval(timer);
+      if (current) {
+        try { current.stop(); } catch { finalize(); return; }
+        graceTimer = setTimeout(finalize, 800);
+      } else finalize();
+    }
+    function finalize() {
       if (done) return;
-      done = true; clearInterval(timer);
+      done = true; clearTimeout(graceTimer);
       if (session === me) session = null;
-      try { current && current.stop(); } catch { }
+      if (current) { current.onresult = current.onend = current.onerror = null; try { current.abort(); } catch { } }
       current = null;
       const all = [...segments, ...segFinals];
       if (segInterim) all.push([segInterim]);
@@ -199,6 +280,7 @@ export function listen({ lang = 'ja', onInterim, silenceMs = 2000, startTimeoutM
       r.continuous = true;
       segFinals = []; segInterim = '';
       r.onresult = e => {
+        if (done) return;
         heardAt = Date.now();
         const finals = [], interims = [];
         for (const res of e.results) {
@@ -207,17 +289,20 @@ export function listen({ lang = 'ja', onInterim, silenceMs = 2000, startTimeoutM
         }
         segFinals = finals;
         segInterim = interims.join('');
-        onInterim && onInterim(text());
+        if (!stopping) onInterim && onInterim(text());
       };
       r.onerror = e => {
+        if (done) return;
         if (e.error === 'no-speech' || e.error === 'aborted') return; // onend에서 처리
+        if (stopping) return finalize();
         done = true; clearInterval(timer); current = null; session = null;
         if (e.error === 'not-allowed') reject(new Error('마이크 권한이 필요해요. 브라우저 설정에서 허용해 주세요.'));
         else reject(new Error('음성인식 오류: ' + e.error));
       };
       r.onend = () => {
-        if (current === r) current = null;
         if (done) return;
+        if (current === r) current = null;
+        if (stopping) return finalize();   // segFinals/segInterim은 finalize에서 합침
         segments.push(...segFinals);
         if (segInterim) segments.push([segInterim]);
         segFinals = []; segInterim = '';
