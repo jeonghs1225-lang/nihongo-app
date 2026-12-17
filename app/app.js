@@ -1,7 +1,7 @@
 import { LEVEL1, UPCOMING } from './lessons-l1.js';
 import { LEVEL2 } from './lessons-l2.js';
 import { EXTRA } from './lessons-extra.js';
-import { FORMS } from './forms.js';
+import { FORMS, GROUP_VERBS } from './forms.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
 import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
@@ -146,6 +146,7 @@ function route() {
   if (name === 'call') return callScreen();
   if (name === 'settings') return settingsScreen();
   if (name === 'saved') return savedScreen();
+  if (name === 'savedtest') return savedTestScreen();
   if (name === 'vocab') return vocabScreen();
   if (name === 'vquiz') return vquizScreen();
   if (name === 'forms') return formsScreen(a);
@@ -160,6 +161,7 @@ document.getElementById('gear').onclick = () => go('settings');
 
 // ---------- 모은 문장 (여러 과에 걸쳐 직접 고른 문장) ----------
 const isSaved = jp => store.saved.some(x => x.jp === jp);
+const onSavedScreen = () => location.hash.replace(/^#\/?/, '') === 'saved';
 function toggleSaved(item) {
   const i = store.saved.findIndex(x => x.jp === item.jp);
   if (i >= 0) { store.saved.splice(i, 1); store.deleted['s:' + item.jp] = Date.now(); }
@@ -174,25 +176,32 @@ let chipLid = null; // 지금 보고 있는 과 (단어 칩의 ☆ 상태는 과
 const vocabOf = w => store.vocab.find(x => x.w === w);
 const isVocab = (w, lid = chipLid) => { const v = vocabOf(w); return !!v && (!lid || v.srcs.some(s => s.lid === lid)); };
 // 단어가 실제로 들어간 예문 찾기: ① 그 단어를 단어 목록(w)에 가진 문장 ② 한자+읽기가 같은 문장 ③ 표기가 같은 문장
-function findExampleIn(l, w, r) {
+// 단어가 실제로 들어간 예문 모두 (우선순위 순): ① 단어 목록(w)에 그 단어가 있는 문장 ② 한자+읽기가 같은 문장
+// ③ 표기만 같은 문장은 ①②가 하나도 없을 때만
+function findExamplesIn(l, w, r) {
   const it = lessonItems(l);
   const items = [...it.ex, ...it.follow, ...it.drills];
-  const byList = items.find(x => (x.w || []).some(y => y[0] === w));
-  if (byList) return byList;
-  const jpOf = x => x.jp;
-  if (/\[/.test(w)) {
-    const stem = w.replace(/[ぁ-ん]+$/, '');                 // 磨[みが]く → 磨[みが]
-    const hit = items.find(x => jpOf(x).includes(stem));
-    if (hit) return hit;
-  }
-  if (r && !r.includes('/')) {                               // 한자 칩: 学生 + がくせい → 学生[がくせい]
-    const hit = items.find(x => jpOf(x).includes(`${w}[${r}]`));
-    if (hit) return hit;
-  }
+  const out = [];
+  const add = x => { if (!out.some(y => y.jp === x.jp)) out.push(x); };
+  items.filter(x => (x.w || []).some(y => y[0] === w)).forEach(add);
+  if (/\[/.test(w)) { const stem = w.replace(/[ぁ-ん]+$/, ''); items.filter(x => x.jp.includes(stem)).forEach(add); } // 磨[みが]く → 磨[みが]
+  if (r && !r.includes('/')) items.filter(x => x.jp.includes(`${w}[${r}]`)).forEach(add);            // 学生 + がくせい
+  if (out.length) return out;
   let stem = toSurface(w);
   if (/[一-鿿]/.test(stem)) stem = stem.replace(/[ぁ-ん]+$/, '') || stem;
   else if (stem.length > 2) stem = stem.replace(/[るうくすつむぶぐぬ]$/, '');
-  return items.find(x => toSurface(x.jp).includes(stem)) || null;
+  return items.filter(x => toSurface(x.jp).includes(stem));
+}
+const findExampleIn = (l, w, r) => findExamplesIn(l, w, r)[0] || null;
+// 단어장에 보여줄 예문: 저장한 과마다 그 단어가 들어간 문장 전부 (최대 6개)
+function vocabExamples(x) {
+  const out = [];
+  for (const s of x.srcs) {
+    const l = lessonOf(s.lid);
+    const found = l ? findExamplesIn(l, x.w, x.r) : [];
+    (found.length ? found : s.jp ? [s] : []).forEach(e => { if (!out.some(o => o.jp === e.jp)) out.push({ lid: s.lid, jp: e.jp, ko: e.ko }); });
+  }
+  return out.slice(0, 6);
 }
 function vocabSrc(w, r, lid) {
   const order = [lessonOf(lid), ...ALL.filter(l => l.id !== lid)].filter(Boolean);
@@ -309,6 +318,7 @@ function bindSentenceCards({ onGraded = null, root = main, lid = null, koMode = 
     $('.ask', card).onclick = () => koQuestionModal(lessonOf(lid) || null, jp);
     if ($('.star', card)) $('.star', card).onclick = e => {
       const btn = e.currentTarget;
+      if (isSaved(jp) && onSavedScreen() && !confirm('이 문장을 모은 문장에서 지울까요?')) return;
       const on = toggleSaved({ jp, ko: card.dataset.ko, sp: card.dataset.sp, ctx: card.dataset.ctx, kind, lid });
       btn.classList.toggle('on', on); btn.textContent = on ? '★' : '☆';
       toast(on ? '⭐ 모은 문장에 저장했어요' : '모은 문장에서 뺐어요');
@@ -356,10 +366,9 @@ async function attempt(target, btn, resultEl, { practice = false } = {}) {
   }
 }
 function practiceHTML(r) {
-  const kana = [...r.expKana].map((c, i) => r.marks[i] === 'miss' ? `<span class="miss">${escapeHTML(c)}</span>` : escapeHTML(c)).join('');
+  const same = r.score >= S().threshold;
   return `<div class="grade practice-tag">🗣 연습 · 기록되지 않아요</div>
-    <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b></div>
-    <div class="kana">목표 발음: ${kana}${r.marks.includes('miss') ? ' <span class="muted">(빨간 글자를 확인)</span>' : ' ✓'}</div>`;
+    <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b> <span class="match ${same ? 'ok' : 'ng'}">${same ? '✓ 일치' : '≠ 다름'}</span></div>`;
 }
 
 function resultHTML(r) {
@@ -390,7 +399,7 @@ function homeScreen() {
     ${LEVELS.map(L => {
       const doneN = L.lessons.filter(l => store.progress[l.id]?.done).length;
       const closed = store.ui['closed' + L.id];
-      return `<button class="level-head" data-level="${L.id}"><span class="chev">${closed ? '▸' : '▾'}</span><h2>${escapeHTML(L.title)} <span class="muted small">${doneN}/${L.lessons.length}</span></h2></button>
+      return `<button class="level-head" data-level="${L.id}" aria-expanded="${!closed}"><h2>${escapeHTML(L.title)} <span class="muted small">${doneN}/${L.lessons.length}</span></h2><span class="fold ${closed ? 'closed' : ''}">${closed ? `수업 ${L.lessons.length}개 보기 ▾` : '접기 ▴'}</span></button>
     <div class="progress"><div style="width:${(doneN / L.lessons.length) * 100}%"></div></div>
     <p class="muted small">${escapeHTML(L.desc)}</p>
     <div class="lessons" ${closed ? 'hidden' : ''}>
@@ -449,9 +458,11 @@ function bindDialogStars(root, lid, findLines) {
   $$('.dialog .dstar', root).forEach(b => b.onclick = () => {
     const key = b.closest('.dialog').dataset.key;
     const lines = findLines(key);
+    if (isSaved(key) && onSavedScreen() && !confirm('이 대화(A·B 전체)를 모은 문장에서 지울까요?')) return;
     const on = toggleSaved({ jp: key, dialog: lines, lid, kind: 'dialog' });
     b.classList.toggle('on', on); b.textContent = on ? '★' : '☆';
     toast(on ? '⭐ 대화 전체를 모은 문장에 저장했어요' : '모은 문장에서 뺐어요');
+    if (!on && onSavedScreen()) setTimeout(savedScreenKeepScroll, 300);
   });
 }
 function exampleBlock(e, i) {
@@ -565,17 +576,37 @@ function savedScreen() {
     return;
   }
   const accOf = x => { const s = x.lid ? statOf(x.lid, x.jp) : null; return s && s.n ? `기록: OK ${s.ok}/${s.n}` : ''; };
+  // 정렬·필터 (선택은 기억)
+  const sort = store.ui.savedSort || 'new', filter = store.ui.savedFilter || 'all';
+  const SORTS = { new: '최근 추가순', old: '오래된 순', lesson: '과 순서', ko: '가나다순' };
+  const FILTERS = { all: '전체', sent: '문장', dialog: '대화', memo: '메모 있음', weak: '정확도 낮음' };
+  const lessonIdx = x => { const i = ALL.findIndex(l => l.id === x.lid); return i < 0 ? 1e9 : i; };
+  const koOf = x => x.dialog ? x.dialog[0][2] : x.ko || '';
+  const weak = x => { const s = x.lid && !x.dialog ? statOf(x.lid, x.jp) : null; return s && s.n > 0 && s.ok / s.n < WRONG_AT - 1e-9; };
+  const view = list.map((x, i) => ({ x, i }))
+    .filter(({ x }) => filter === 'all' || (filter === 'sent' && !x.dialog) || (filter === 'dialog' && x.dialog) || (filter === 'memo' && x.memo) || (filter === 'weak' && weak(x)))
+    .sort((a, b) => sort === 'old' ? (a.x.at || 0) - (b.x.at || 0)
+      : sort === 'lesson' ? lessonIdx(a.x) - lessonIdx(b.x) || (a.x.at || 0) - (b.x.at || 0)
+      : sort === 'ko' ? koOf(a.x).localeCompare(koOf(b.x), 'ko')
+      : (b.x.at || 0) - (a.x.at || 0));
   render(`<h1>⭐ 모은 문장 <span class="muted small">${list.length}개</span></h1>
+    <button class="btn primary wide" id="mTest">📝 복습 테스트 (무작위 10문장)</button>
     <div class="row"><button class="btn ${savedQuiz ? 'primary' : ''}" id="mQuiz">한→일로 말하기</button><button class="btn ${savedQuiz ? '' : 'primary'}" id="mView">보면서 따라 말하기</button></div>
-    <p class="guide">${savedQuiz ? '한국어를 보고 일본어로 말해 보세요. 틀리면 정답을 들려줘요.' : '🔊로 듣고 🎤로 따라 말하세요.'} ★를 다시 누르면 목록에서 빠져요.</p>
-    ${list.map((x, i) => {
+    <div class="sortbar"><span class="small muted">정렬</span>${Object.entries(SORTS).map(([k, t]) => `<button class="chip ${k === sort ? 'on' : ''}" data-sort="${k}">${t}</button>`).join('')}</div>
+    <div class="sortbar"><span class="small muted">보기</span>${Object.entries(FILTERS).map(([k, t]) => `<button class="chip ${k === filter ? 'on' : ''}" data-filter="${k}">${t}</button>`).join('')}</div>
+    <p class="guide">${savedQuiz ? '한국어를 보고 일본어로 말해 보세요. 틀리면 정답을 들려줘요.' : '🔊로 듣고 🎤로 따라 말하세요.'} ★를 누르면 목록에서 지울 수 있어요.</p>
+    ${view.length ? '' : `<div class="card center muted">"${FILTERS[filter]}"에 해당하는 문장이 없어요.</div>`}
+    ${view.map(({ x, i }) => {
       const l = lessonOf(x.lid);
       const label = l ? lessonLabel(l) : '';
       if (x.dialog) return `<div class="saved-item" data-i="${i}">${dialogBlock(x.dialog, { idx: label ? label + ' · ' : '', koMode: 'show', hideJp: savedQuiz, extra: memoBox(x) })}</div>`;
       return `<div class="saved-item" data-i="${i}">${sentenceCard(x.jp, x.ko, { hideJp: savedQuiz, sp: x.sp, ctx: x.ctx, kind: x.kind, idx: label, acc: accOf(x), note: '' }).replace(/<\/div>\s*$/, memoBox(x) + '</div>')}</div>`;
     }).join('')}`);
+  $('#mTest').onclick = () => go('savedtest');
   $('#mView').onclick = () => { savedQuiz = false; savedScreen(); };
   $('#mQuiz').onclick = () => { savedQuiz = true; savedScreen(); };
+  $$('[data-sort]').forEach(b => b.onclick = () => { store.ui.savedSort = b.dataset.sort; save(); savedScreen(); });
+  $$('[data-filter]').forEach(b => b.onclick = () => { store.ui.savedFilter = b.dataset.filter; save(); savedScreen(); });
   // 메모
   $$('.saved-item').forEach(box => {
     const x = list[box.dataset.i];
@@ -585,7 +616,6 @@ function savedScreen() {
     inp.onblur = () => savedScreenKeepScroll();
   });
   bindDialogStars(main, null, key => list.find(x => x.jp === key)?.dialog || []);
-  $$('.dialog .dstar').forEach(b => b.addEventListener('click', () => setTimeout(savedScreenKeepScroll, 400)));
   bindSentenceCards({
     onGraded: (card, r) => {
       const x = list.find(i => i.jp === card.dataset.jp);
@@ -598,6 +628,43 @@ function savedScreen() {
   });
 }
 function savedScreenKeepScroll() { const y = window.scrollY; savedScreen(); window.scrollTo(0, y); }
+
+// ---------- 모은 문장 복습 테스트 ----------
+// 한국어 → 일본어로 말하기, 한 문장씩. 대화는 줄마다 한 문제 (앞사람 말을 힌트로). 첫 시도만 점수로 기록.
+function savedTestScreen() {
+  const pool = store.saved.flatMap(x => x.dialog
+    ? x.dialog.map(([sp, jp, ko], j) => ({ jp, ko, sp, ctx: j > 0 ? `${x.dialog[j - 1][0]}: ${x.dialog[j - 1][2]}` : '', lid: x.lid }))
+    : [{ jp: x.jp, ko: x.ko, sp: x.sp || '', ctx: x.ctx || '', lid: x.lid }]);
+  if (!pool.length) { render(`<h1>📝 복습 테스트</h1><div class="card center"><div class="big-emoji">⭐</div><p>모은 문장이 없어요.</p></div>`); return; }
+  const queue = shuffle(pool).slice(0, 10);
+  const missed = [];
+  let correct = 0;
+  const show = i => {
+    if (i >= queue.length) {
+      render(`<div class="card center"><div class="big-emoji">${correct === queue.length ? '🎉' : '✨'}</div><h2>${queue.length}문장 중 ${correct}개 OK</h2>
+        ${missed.length ? `<p class="muted small">다시 볼 문장</p>${missed.map(c => `<div class="vex" style="text-align:left"><span class="jp">${toRubyHTML(c.jp)}</span><div class="ko small">${escapeHTML(c.ko)}</div></div>`).join('')}` : ''}
+        <div class="row center"><button class="btn primary" id="again">한 번 더</button><button class="btn" id="toSaved">모은 문장</button></div></div>`);
+      $('#again').onclick = () => savedTestScreen(); $('#toSaved').onclick = () => go('saved');
+      return;
+    }
+    const c = queue[i];
+    render(`<div class="muted small">${i + 1} / ${queue.length} · 모은 문장 복습 · 한국어 → 일본어로 말하기 · OK ${correct}</div>
+      ${sentenceCard(c.jp, c.ko, { hideJp: true, sp: c.sp, ctx: c.ctx, practice: false, noStar: true })}
+      <div id="revTip" class="muted small"></div>
+      <div class="nav"><span></span><button class="btn primary" id="nextCard">다음 →</button></div>`);
+    let graded = null;
+    bindSentenceCards({
+      onGraded: (card, r) => {
+        if (graded === null) { graded = r.grade; if (c.lid) record(c.lid, c.jp, r.grade); }
+        if (r.grade !== 'ok') { revealCard(card); say(c.jp); $('#revTip').textContent = '👂 정답을 듣고 한 번 따라 말해 보세요.'; }
+        else $('#revTip').textContent = graded === 'ok' ? '' : '👍 이번엔 OK! (점수는 첫 시도 기준)';
+      },
+    });
+    $('.reveal').addEventListener('click', () => { if (graded === null) graded = 'ng'; });
+    $('#nextCard').onclick = () => { if (graded === 'ok') correct++; else missed.push(c); show(i + 1); };
+  };
+  show(0);
+}
 
 // ---------- 단어장 ----------
 let vocabHide = false;
@@ -618,19 +685,20 @@ function vocabScreen() {
         <div class="vrow"><button class="vword">${vocabWordHTML(x)}</button>
           <span class="vmean">${escapeHTML(x.m)}</span>
           <button class="btn icon vdel on" title="단어장에서 빼기">★</button></div>
-        ${x.srcs.filter(e => e.jp).map((e, j) => { const l = lessonOf(e.lid); return `<div class="vex"><button class="btn icon tiny vexplay" data-j="${j}">🔊</button><span class="jp">${toRubyHTML(e.jp)}</span>${l ? `<span class="src">${lessonLabel(l)}</span>` : ''}<div class="ko small">${escapeHTML(e.ko)}</div></div>`; }).join('')}
+        ${vocabExamples(x).map((e, j) => { const l = lessonOf(e.lid); return `<div class="vex"><button class="btn icon tiny vexplay" data-j="${j}">🔊</button><span class="jp">${toRubyHTML(e.jp)}</span>${l ? `<span class="src">${lessonLabel(l)}</span>` : ''}<div class="ko small">${escapeHTML(e.ko)}</div></div>`; }).join('')}
       </div>`).join('')}`);
   $('#vQuiz').onclick = () => go('vquiz');
   $('#vHide').onclick = () => { vocabHide = true; vocabScreen(); };
   $('#vShow').onclick = () => { vocabHide = false; vocabScreen(); };
   $$('.vocab').forEach(card => {
     const x = list[card.dataset.i];
-    const exs = x.srcs.filter(e => e.jp);
+    const exs = vocabExamples(x);
     card.onclick = () => card.classList.remove('hide');
     $('.vword', card).onclick = e => { e.stopPropagation(); card.classList.remove('hide'); say(vocabSay(x)); };
     $$('.vexplay', card).forEach(p => p.onclick = e => { e.stopPropagation(); say(exs[p.dataset.j].jp); });
     $('.vdel', card).onclick = e => {
       e.stopPropagation();
+      if (!confirm(`「${toSurface(x.w)}」(${x.m})를 단어장에서 지울까요?\n저장된 예문도 함께 지워져요.`)) return;
       removeVocab(x.w); toast('단어장에서 뺐어요');
       const y = window.scrollY; vocabScreen(); window.scrollTo(0, y);
     };
@@ -707,9 +775,57 @@ function runQuiz(mode) {
 }
 
 // ---------- 활용 연습 (て형·ない형·ます형·숫자) ----------
+// 동사 그룹 구분 퀴즈 (3지선다): 활용 연습의 "그룹 구분" 탭
+function groupQuiz(f) {
+  const qs = shuffle(GROUP_VERBS).slice(0, 10);
+  let score = 0;
+  const missed = [];
+  const head = `<h1>🔁 활용 연습</h1>
+    <div class="stepper">${FORMS.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-f="${x.id}">${x.title}</button>`).join('')}</div>`;
+  const bindTabs = () => $$('.stepper [data-f]').forEach(b => b.onclick = () => go('forms/' + b.dataset.f));
+  const show = i => {
+    if (i >= qs.length) {
+      render(`${head}<div class="card center"><div class="big-emoji">${score === qs.length ? '🎉' : '📝'}</div><h2>${qs.length}문제 중 ${score}개 정답</h2>
+        ${missed.length ? `<p class="muted small">헷갈린 동사</p><div class="chips" style="justify-content:center">${missed.map(v => `<span class="chip"><b>${toRubyHTML(v.d)}</b> <small>${v.grp}그룹</small></span>`).join('')}</div>` : ''}
+        <div class="row center"><button class="btn primary" id="again">한 번 더</button></div></div>`);
+      bindTabs(); $('#again').onclick = () => groupQuiz(f);
+      return;
+    }
+    const v = qs[i];
+    render(`${head}
+      <div class="card rules"><h3>${f.title} <span class="muted small">${f.sub}</span></h3>
+        ${f.rules.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${escapeHTML(t)}</p>`).join('')}</div>
+      <div class="muted small">${i + 1} / ${qs.length} · 정답 ${score}</div>
+      <div class="card">
+        <div class="quiz-q"><b>${toRubyHTML(v.d)}</b><small>${escapeHTML(v.ko)}</small></div>
+        <div class="row center"><button class="btn icon" id="qSay">🔊</button></div>
+        <div class="quiz-opts">${[1, 2, 3].map(g => `<button class="btn" data-g="${g}">${g}그룹</button>`).join('')}</div>
+        <div id="qEx"></div>
+      </div>
+      <div class="nav"><span></span><button class="btn primary" id="qNext" hidden>다음 →</button></div>`);
+    bindTabs();
+    $('#qSay').onclick = () => say(v.d);
+    let answered = false;
+    $$('.quiz-opts .btn').forEach(b => b.onclick = () => {
+      if (answered) return; answered = true;
+      const ok = Number(b.dataset.g) === v.grp;
+      if (ok) score++; else { b.classList.add('wrong'); missed.push(v); }
+      $$('.quiz-opts .btn').forEach(x => { if (Number(x.dataset.g) === v.grp) x.classList.add('right'); });
+      $('#qEx').innerHTML = `<div class="grade ${ok ? 'ok' : 'ng'}">${ok ? '✅ 정답!' : '🔴 오답'} · ${v.grp}그룹</div>
+        <div class="heard">${escapeHTML(v.why)}</div>
+        ${v.te ? `<div class="small muted">て형 ${toRubyHTML(v.te)} · ない형 ${toRubyHTML(v.nai)} · ます형 ${toRubyHTML(v.masu)}</div>` : ''}`;
+      say(v.d);
+      $('#qNext').hidden = false;
+    });
+    $('#qNext').onclick = () => show(i + 1);
+  };
+  show(0);
+}
+
 const FORM_PAGE = 8;
 function formsScreen(fid) {
   const f = FORMS.find(x => x.id === fid) || FORMS[0];
+  if (f.id === 'group') return groupQuiz(f);
   const key = 'formPage_' + f.id;
   const pages = Math.ceil(f.items.length / FORM_PAGE);
   const page = (store.ui[key] || 0) % pages;
