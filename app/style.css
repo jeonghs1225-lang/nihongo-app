@@ -210,3 +210,4 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .sortbar .small { width: 2.5em; }
 .sortbar .chip { padding: 4px 10px; font-size: .85rem; }
 .sortbar .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.alt-ok { margin: 4px 0; color: var(--ok); font-weight: 600; }
