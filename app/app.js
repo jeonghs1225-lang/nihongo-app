@@ -1,5 +1,6 @@
 import { LEVEL1, UPCOMING } from './lessons-l1.js';
 import { LEVEL2 } from './lessons-l2.js';
+import { LEVEL3 } from './lessons-l3.js';
 import { EXTRA } from './lessons-extra.js';
 import { FORMS, GROUP_VERBS } from './forms.js';
 import { scoreWithAlts, ALT_TEXTS } from './answers.js';
@@ -45,7 +46,7 @@ setUsageHook((model, u) => {
 const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${Math.round(usd * 1450).toLocaleString()}원)`;
 
 // ---------- 수업 데이터 정리 ----------
-const LEVELS = [LEVEL1, LEVEL2];
+const LEVELS = [LEVEL1, LEVEL2, LEVEL3];
 const ALL = LEVELS.flatMap(L => L.lessons.map(l => Object.assign(l, { level: L.id })));
 const lessonNum = l => LEVELS[l.level - 1].lessons.indexOf(l) + 1;
 const lessonLabel = l => `레벨 ${l.level} · ${lessonNum(l)}과`;
@@ -1011,9 +1012,9 @@ function callScreen() {
 }
 
 function startCall(topic) {
-  const learned = ALL.filter(l => store.progress[l.id]?.done).map(l => l.pattern);
-  const patterns = learned.length ? learned : ALL.slice(0, 4).map(l => l.pattern);
-  const system = conversationSystem({ topic, patterns });
+  const learned = ALL.filter(l => store.progress[l.id]?.done);
+  const patterns = (learned.length ? learned : ALL.slice(0, 4)).map(l => `${l.pattern} (${l.title})`);
+  const system = conversationSystem({ topic, patterns, casual: learned.some(l => l.level >= 3) });
   const history = [];
   let mode = 'normal'; // normal | retry | repeat-suggest
   let target = '';

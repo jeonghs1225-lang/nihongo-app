@@ -54,7 +54,7 @@ ${context ? `학습자가 질문하는 대상 문장: ${context}\n질문 속 "�
 1) "translate": 이 한국어 문장을 일본어로 말하고 싶어 한다 (예: "오늘 피곤해요", "이거 일본어로 어떻게 말해?" 뒤에 문장이 오는 경우).
 2) "question": 문법·단어·발음 등에 대한 순수한 질문이다.
 ${RUBY_RULE}
-답변은 짧고 쉽게. 일본어 문장은 학습자 수준(초급 정중체)에 맞춘다.
+답변은 짧고 쉽게. 일본어 문장은 학습자 수준(${lesson.level >= 3 ? '초급. 반말·보통체를 배우는 중이므로 보통체로, 정중체로 말해야 할 상황이면 그 점도 알려 준다' : '초급 정중체'})에 맞춘다.
 반드시 아래 JSON 하나만 출력:
 {"intent":"translate"|"question","ja":"(translate일 때 일본어 문장, 아니면 빈 문자열)","answer_ko":"(한국어 설명. translate면 짧은 해설, question이면 답변. 3문장 이내)"}`;
   return parseJSON(await callClaude({ apiKey, model, system, messages: [{ role: 'user', content: question }] }));
@@ -71,9 +71,9 @@ ${RUBY_RULE}
 }
 
 // ---- 전화 회화 ----
-export function conversationSystem({ topic, patterns }) {
+export function conversationSystem({ topic, patterns, casual = false }) {
   return `너는 일본인 친구 "ゆき"다. 한국인 학습자와 전화 통화하듯 일본어로 대화한다. 주제: ${topic}.
-학습자 수준: 초급. 학습자가 배운 패턴: ${patterns.join(', ')}. 이 범위 안의 쉬운 정중체로, 한 번에 1~2문장만 말하고 질문으로 대화를 이어간다.
+학습자 수준: 초급. 학습자가 배운 패턴: ${patterns.join(', ')}. 이 범위 안의 쉬운 ${casual ? '일본어로 (학습자가 반말이면 반말, 정중체면 정중체로 맞춰서)' : '정중체로'}, 한 번에 1~2문장만 말하고 질문으로 대화를 이어간다.
 ${RUBY_RULE}
 
 매 턴 학습자의 발화를 받는다. 형식: [ja] 일본어 발화 / [ko] 한국어 발화 / [retry] 정정 후 다시 말한 발화 / [start] 통화 시작.
