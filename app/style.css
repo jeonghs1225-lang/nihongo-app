@@ -211,3 +211,20 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .sortbar .chip { padding: 4px 10px; font-size: .85rem; }
 .sortbar .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 .alt-ok { margin: 4px 0; color: var(--ok); font-weight: 600; }
+
+/* 8차: 제목 예문, 대화 저장, 설정 저장, 비용 */
+.ex { word-break: keep-all; overflow-wrap: anywhere; }
+.lesson-item .txt b.ex { font-size: 1.15rem; line-height: 1.7; }
+.lesson-item .txt .pat { font-size: .88rem; color: var(--accent); font-weight: 600; }
+.lesson-hero h1.ex { font-size: 1.6rem; line-height: 1.7; margin-bottom: 0; }
+.lesson-hero .hero-pat { color: var(--accent); font-weight: 700; font-size: 1.05rem; margin-bottom: 4px; }
+.calls { display: grid; gap: 8px; }
+.call-item { display: flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 8px 4px 4px; }
+.call-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; text-align: left; background: none; border: 0; padding: 10px; font: inherit; color: inherit; cursor: pointer; }
+.call-open small { color: var(--muted); } .call-open .last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-sub { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.log { padding-bottom: 8px; } .live { margin-bottom: 110px; }
+.tinytext { font-size: .75rem; line-height: 1.5; }
+.cost-card { margin-top: 18px; }
+.save-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); margin-top: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; box-shadow: 0 -4px 14px rgba(0,0,0,.08); }
+.save-bar .btn { min-width: 96px; } .save-bar .btn:disabled { opacity: .45; }

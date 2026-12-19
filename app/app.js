@@ -7,18 +7,18 @@ import { scoreWithAlts, ALT_TEXTS } from './answers.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
 import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
-  speak, stopSpeaking, listen, stopListening, recognitionSupported, voicesFor,
+  speak, speakMixed, stopSpeaking, listen, stopListening, recognitionSupported, voicesFor,
 } from './speech.js';
 import { askInLesson, conversationSystem, conversationTurn, setUsageHook } from './tutor.js';
 
 // ---------- 저장소 ----------
 const KEY = 'nihongo-app-v1';
 const SETTINGS_VER = 3;
-const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, autoListen: true, silence: 2.0, ver: SETTINGS_VER };
+const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, autoListen: true, silence: 2.0, callSilence: 3.0, ghToken: '', ver: SETTINGS_VER };
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
-  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {};
+  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.deviceId ??= Math.random().toString(36).slice(2, 8);
   s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
   const v = s.settings.ver || 1;
   if (v < 2) s.settings.rate = 1.0;          // 기본 읽기 속도 상향
@@ -31,19 +31,23 @@ const S = () => store.settings;
 save();
 
 // ---------- API 사용량 (대략적인 비용 추정) ----------
-const PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5] }; // $ / 100만 토큰 (입력, 출력)
+const PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5],
+  'claude-opus-5': [5, 25], 'claude-opus-4-8': [5, 25], 'claude-sonnet-5': [2, 10] }; // $ / 100만 토큰 (입력, 출력)
 const monthKey = () => new Date().toISOString().slice(0, 7);
-let callUsage = null; // 진행 중인 통화의 사용량
-setUsageHook((model, u) => {
+// 기기마다 따로 적어야 동기화할 때 합산됨 (예전 기록은 '2026-12'처럼 달만 있는 키)
+const monthUsage = () => Object.entries(store.usage).filter(([k]) => k.startsWith(monthKey()))
+  .reduce((a, [, u]) => ({ calls: a.calls + u.calls, input: a.input + u.input, output: a.output + u.output, cost: a.cost + u.cost }), { calls: 0, input: 0, output: 0, cost: 0 });
+// tag: 비용을 함께 적어 둘 대화나 질문 { cost, turns }
+setUsageHook((model, u, tag) => {
   const [pi, po] = PRICES[model] || PRICES['claude-opus-5-5'];
   const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
   const cost = (inTok * pi + (u.output_tokens || 0) * po) / 1e6;
-  const m = store.usage[monthKey()] ??= { calls: 0, input: 0, output: 0, cost: 0 };
+  const m = store.usage[`${monthKey()}|${store.deviceId}`] ??= { calls: 0, input: 0, output: 0, cost: 0 };
   m.calls++; m.input += inTok; m.output += u.output_tokens || 0; m.cost += cost;
-  if (callUsage) { callUsage.cost += cost; callUsage.turns++; }
+  if (tag) { tag.cost += cost; tag.turns++; }
   save();
 });
-const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${Math.round(usd * 1450).toLocaleString()}원)`;
+const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${usd * 1450 < 10 ? (usd * 1450).toFixed(1) : Math.round(usd * 1450).toLocaleString()}원)`;
 
 // ---------- 수업 데이터 정리 ----------
 const LEVELS = [LEVEL1, LEVEL2, LEVEL3];
@@ -122,11 +126,14 @@ function afterProgress(lid) {
 const main = document.getElementById('main');
 const say = (text, lang = 'ja') => speak(lang === 'ja' ? toSpeech(text) : text, { lang, rate: S().rate, voiceName: lang === 'ja' ? S().voiceJa : '' });
 const sayslow = text => speak(toSpeech(text), { rate: Math.max(0.5, S().rate - 0.15), voiceName: S().voiceJa });
+// 한국어 설명 속 일본어는 일본어 음성으로
+const sayMixed = text => speakMixed(text, { rate: S().rate, voiceName: S().voiceJa });
 const hear = (opts = {}) => listen({ silenceMs: S().silence * 1000, ...opts });
 const applyFurigana = () => document.body.classList.toggle('no-furi', !S().furigana);
 applyFurigana();
 
-function render(html) { stopListening(); stopSpeaking(); callUsage = null; main.innerHTML = html; window.scrollTo(0, 0); }
+function render(html) { stopListening(); stopSpeaking(); callScreenNo++; main.innerHTML = html; window.scrollTo(0, 0); }
+function keepScroll(draw) { const y = window.scrollY; draw(); window.scrollTo(0, y); }
 const $ = (sel, root = main) => root.querySelector(sel);
 const $$ = (sel, root = main) => [...root.querySelectorAll(sel)];
 function toast(msg) {
@@ -139,13 +146,19 @@ function toast(msg) {
 // ---------- 라우터 ----------
 function go(hash) { location.hash = hash; }
 let prevHash = '';
-window.addEventListener('hashchange', e => { prevHash = new URL(e.oldURL).hash; route(); });
+window.addEventListener('hashchange', e => { prevHash = new URL(e.oldURL).hash;
+  if (settingsDraft) {
+    if (settingsDirty() && confirm('저장하지 않은 설정이 있어요. 저장할까요?\n(취소를 누르면 바꾼 내용을 버려요)')) saveSettings();
+    settingsDraft = null;
+  }
+  route();
+});
 function route() {
   const [name, a, b] = location.hash.replace(/^#\/?/, '').split('/');
   document.getElementById('back').hidden = !name;
   if (name === 'lesson') return lessonScreen(a, Number(b) || 0);
   if (name === 'review') return reviewScreen();
-  if (name === 'call') return callScreen();
+  if (name === 'call') return callScreen(a);
   if (name === 'settings') return settingsScreen();
   if (name === 'saved') return savedScreen();
   if (name === 'savedtest') return savedTestScreen();
@@ -156,7 +169,9 @@ function route() {
 }
 // 설정·복습 등에서 뒤로 가면 보던 수업으로 돌아감
 document.getElementById('back').onclick = () => {
-  const here = location.hash.replace(/^#\/?/, '').split('/')[0];
+  const [here, sub] = location.hash.replace(/^#\/?/, '').split('/');
+  if (here === 'call' && sub) return go('call');
+  if (here === 'settings' && prevHash.startsWith('#call')) return go(prevHash.slice(1)); // 통화하다 설정에 다녀온 경우
   go(here !== 'lesson' && prevHash.startsWith('#lesson') ? prevHash.slice(1) : '');
 };
 document.getElementById('gear').onclick = () => go('settings');
@@ -425,7 +440,7 @@ function homeScreen() {
         const nWrong = wrongItems(l).length;
         return `<button class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
           <span class="num">${i + 1}</span>
-          <span class="txt"><b>${escapeHTML(l.pattern)}</b><small>${escapeHTML(l.title)} · ${escapeHTML(l.ko)}</small>
+          <span class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? toRubyHTML(l.ex) : escapeHTML(l.pattern)}</b>${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.title)} · ${escapeHTML(l.ko)}</small>
             ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
           <span class="chk">${nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : '›'}</span>
         </button>`;
@@ -442,7 +457,7 @@ function homeScreen() {
   $('#toForms').onclick = () => go('forms/te');
   $$('.level-head').forEach(b => b.onclick = () => {
     const k = 'closed' + b.dataset.level;
-    store.ui[k] = !store.ui[k]; save(); homeScreen();
+    store.ui[k] = !store.ui[k]; save(); keepScroll(homeScreen);
   });
   $$('.lesson-item').forEach(b => b.onclick = () => go(`lesson/${b.dataset.id}/${store.lastStep[b.dataset.id] || 0}`));
 }
@@ -501,7 +516,7 @@ function lessonScreen(id, step) {
   const head = `<div class="lesson-head">
     <div class="lesson-hero">
       <div class="small hero-label">${lessonLabel(lesson)} · 이번 과에서 배울 구문</div>
-      <h1>${escapeHTML(lesson.pattern)}</h1>
+      ${lesson.ex ? `<h1 class="ex">${toRubyHTML(lesson.ex)}</h1><div class="hero-pat">${escapeHTML(lesson.pattern)}</div>` : `<h1>${escapeHTML(lesson.pattern)}</h1>`}
       <div class="hero-ko">${escapeHTML(lesson.ko)} <span class="muted small">· ${escapeHTML(lesson.title)}</span></div>
       ${lesson.parts ? `<div class="parts">${lesson.parts.map(([a, b]) => `<span class="part"><b>${escapeHTML(a)}</b><small>${escapeHTML(b)}</small></span>`).join('<span class="plus">+</span>')}</div>` : ''}
     </div>
@@ -883,7 +898,7 @@ function koQuestionModal(lesson, contextJp) {
   document.body.appendChild(wrap);
   const q = s => wrap.querySelector(s);
   const out = q('#mOut'), text = q('#mText');
-  const close = () => { stopListening(); wrap.remove(); };
+  const close = () => { stopListening(); stopSpeaking(); wrap.remove(); };
   q('#mClose').onclick = close;
   wrap.onclick = e => { if (e.target === wrap) close(); };
 
@@ -919,10 +934,13 @@ function koQuestionModal(lesson, contextJp) {
     if (!lesson) lesson = ALL[0];
     out.innerHTML += '<div class="muted">생각 중…</div>';
     try {
-      const r = await askInLesson({ apiKey: S().apiKey, model: S().model, lesson, question, context: context ? toSurface(context) : '' });
+      const cost = { cost: 0, turns: 0 };
+      const r = await askInLesson({ apiKey: S().apiKey, model: S().model, tag: cost, lesson, question, context: context ? toSurface(context) : '' });
       out.innerHTML = `<div class="heard">질문: <b>${escapeHTML(question)}</b></div>
         <div class="tag">${r.intent === 'translate' ? '🔁 일본어로 바꾸기' : '❓ 질문'}</div>
-        ${r.intent === 'translate' && r.ja ? sentenceCard(r.ja, r.answer_ko, { practice: false }) : `<div class="card ai"><p>${escapeHTML(r.answer_ko)}</p></div>`}`;
+        ${r.intent === 'translate' && r.ja ? sentenceCard(r.ja, r.answer_ko, { practice: false }) : `<div class="card ai"><p>${toRubyHTML(r.answer_ko)}</p><button class="btn icon" id="mSay">🔊</button></div>`}
+        <div class="muted small">이번 질문 비용 ${won(cost.cost)}</div>`;
+      if (q('#mSay')) q('#mSay').onclick = () => sayMixed(r.answer_ko);
       bindSentenceCards({ root: out });
       if (r.intent === 'translate' && r.ja) say(r.ja);
       text.value = '';
@@ -997,32 +1015,60 @@ function reviewScreen() {
 }
 
 // ---------- 전화 회화 ----------
+// 대화는 이 기기에만 저장(동기화 안 함). 저장 자체는 토큰을 쓰지 않고, AI에게는 최근 부분만 보내서 길어져도 비용이 일정함.
+// store.calls: [{ id, topic, at, history: [{role, content}], log: [말풍선 데이터], cost, turns, mode, target }]
 const TOPICS = ['일상 (오늘 하루, 취미)', '여행 (식당, 길 찾기, 쇼핑)', '음식', '요즘 이슈·뉴스', '자유 주제'];
+const CALL_KEEP = 10;   // 저장해 두는 대화 수
+const CALL_SEND = 20;   // AI에게 보내는 최근 메시지 수 (주고받기 10번)
+const CALL_LOG = 200;   // 대화 하나에 남기는 말풍선 수
+const callPending = new Map(); // 답을 기다리는 중인 대화: id → Promise (화면을 나갔다 와도 이어짐)
+let callScreenNo = 0;          // 화면을 옮기면 바뀜 → 이전 통화 화면은 더 이상 말하거나 듣지 않음
+const costNote = '<b>오차</b>: 달러 금액은 API가 알려준 실제 토큰 수 × 공식 단가라 거의 정확해요. 원화는 1달러 = 1,450원으로 고정 계산해서 환율만큼 차이가 나고, 세금·카드 수수료는 빠져 있어요. 정확한 청구액은 Console의 Usage에서 확인하세요.';
 
-function callScreen() {
+function callScreen(id) {
   if (!S().apiKey) {
     render(`<div class="card center"><div class="big-emoji">📞</div><h2>전화 회화</h2>
-      <p>AI 친구 「ゆき」와 통화하듯 대화해요.<br>틀린 표현은 한 번 정정해 주고, 한국어로 말하면 일본어로 바꿔주거나 질문에 답해줘요.</p>
+      <p>AI 친구 「ゆき」와 통화하듯 대화해요.<br>틀린 표현은 글로 고쳐 주고, 한국어로 말하면 일본어로 바꿔주거나 질문에 답해줘요.</p>
       <p class="muted">설정에서 Claude API 키를 먼저 넣어주세요.</p><button class="btn primary" id="toSet">설정으로</button></div>`);
     $('#toSet').onclick = () => go('settings'); return;
   }
-  render(`<h1>📞 전화 회화</h1><p class="muted">주제를 고르면 ゆき가 먼저 말을 걸어요.</p>
-    <div class="topics">${TOPICS.map(t => `<button class="btn topic">${t}</button>`).join('')}</div>`);
-  $$('.topic').forEach(b => b.onclick = () => startCall(b.textContent));
+  if (id) {
+    const c = store.calls.find(x => x.id === id);
+    return c ? callRoom(c) : go('call');
+  }
+  const lastOf = c => { const x = [...c.log].reverse().find(y => y.t === 'ai' || y.t === 'me'); return x ? toSurface(x.jp || x.text || '') : ''; };
+  render(`<h1>📞 전화 회화</h1>
+    ${store.calls.length ? `<h2>이어서 하기</h2><div class="calls">${store.calls.map(c => `<div class="call-item">
+        <button class="call-open" data-id="${c.id}"><b>${escapeHTML(c.topic)}</b>
+          <small>${new Date(c.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${c.turns}번 주고받음 · ${won(c.cost)}</small>
+          <small class="last">${escapeHTML(lastOf(c))}</small></button>
+        <button class="btn icon call-del" data-id="${c.id}" title="이 대화 지우기">🗑</button></div>`).join('')}</div>
+      <p class="muted small">최근 대화 ${CALL_KEEP}개까지 이 기기에 저장돼요. 저장만으로는 비용이 들지 않아요. <button class="btn ghost tiny" id="delAll">모두 지우기</button></p>` : ''}
+    <h2>새 대화</h2><p class="muted">주제를 고르면 ゆき가 먼저 말을 걸어요.</p>
+    <div class="topics">${TOPICS.map(t => `<button class="btn topic">${t}</button>`).join('')}</div>
+    <div class="card small cost-card"><b>💰 이번 달 AI 비용</b> ${won(monthUsage().cost)}<div class="muted tinytext">${costNote}</div></div>`);
+  $$('.topic').forEach(b => b.onclick = () => {
+    const c = { id: Date.now().toString(36), topic: b.textContent, at: Date.now(), history: [], log: [], cost: 0, turns: 0, mode: 'normal', target: '' };
+    store.calls = [c, ...store.calls].slice(0, CALL_KEEP); save(); go('call/' + c.id);
+  });
+  $$('.call-open').forEach(b => b.onclick = () => go('call/' + b.dataset.id));
+  $$('.call-del').forEach(b => b.onclick = () => {
+    if (!confirm('이 대화를 지울까요?')) return;
+    store.calls = store.calls.filter(c => c.id !== b.dataset.id); save(); keepScroll(() => callScreen());
+  });
+  if ($('#delAll')) $('#delAll').onclick = () => { if (confirm('저장된 대화를 모두 지울까요?')) { store.calls = []; save(); callScreen(); } };
 }
 
-function startCall(topic) {
+function callRoom(conv) {
   const learned = ALL.filter(l => store.progress[l.id]?.done);
   const patterns = (learned.length ? learned : ALL.slice(0, 4)).map(l => `${l.pattern} (${l.title})`);
-  const system = conversationSystem({ topic, patterns, casual: learned.some(l => l.level >= 3) });
-  const history = [];
-  let mode = 'normal'; // normal | retry | repeat-suggest
-  let target = '';
+  const system = conversationSystem({ topic: conv.topic, patterns, casual: learned.some(l => l.level >= 3) });
   let busy = false;
   let ended = false;
 
-  render(`<div class="call-head"><div><b>ゆき</b> <span class="muted small">· ${escapeHTML(topic)}</span></div>
+  render(`<div class="call-head"><div><b>ゆき</b> <span class="muted small">· ${escapeHTML(conv.topic)}</span></div>
       <label class="small"><input type="checkbox" id="auto" ${S().autoListen ? 'checked' : ''}> 자동 듣기</label></div>
+    <div class="call-sub"><span class="muted small" id="callCost"></span><button class="btn ghost tiny" id="cReset">🔄 대화 초기화</button></div>
     <div id="log" class="log"></div>
     <div id="live" class="live muted"></div>
     <div class="call-bar">
@@ -1030,102 +1076,146 @@ function startCall(topic) {
       <button class="btn round mic-big" id="cMic">🎤</button>
       <button class="btn round hang" id="cEnd">📵</button>
     </div>`);
-  const log = $('#log'), live = $('#live');
+  const myNo = callScreenNo;                       // render()가 바꿔 둔 번호
+  const alive = () => myNo === callScreenNo && !ended;
+  const log = $('#log'), live = $('#live'), costEl = $('#callCost');
+  const setLive = t => { live.textContent = t; };
+  const drawCost = () => { costEl.textContent = `이번 대화 ${won(conv.cost)}`; };
+  drawCost();
   $('#auto').onchange = e => { S().autoListen = e.target.checked; save(); };
-  const add = (cls, html) => { const d = document.createElement('div'); d.className = 'bubble ' + cls; d.innerHTML = html; log.appendChild(d); d.scrollIntoView({ behavior: 'smooth', block: 'end' }); return d; };
-  const jpBubble = (cls, jp, ko) => {
-    const d = add(cls, `<div class="jp">${toRubyHTML(jp)}</div>${ko ? `<div class="ko">${escapeHTML(ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>`);
-    d.querySelector('button').onclick = () => say(jp);
-    return d;
-  };
-  const setLive = t => live.textContent = t;
+
+  // 말풍선 데이터 → 화면
+  function draw(x, scroll = true) {
+    const d = document.createElement('div');
+    d.className = 'bubble ' + ({ 'ko-ans': 'ai ko-ans', 'me-ko': 'me ko' }[x.t] || x.t);
+    if (x.t === 'ai' || x.t === 'suggest') d.innerHTML = `<div class="jp">${toRubyHTML(x.jp)}</div>${x.ko ? `<div class="ko">${escapeHTML(x.ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>`;
+    else if (x.t === 'fix') d.innerHTML = `<div>✍️ <s>${escapeHTML(toSurface(x.wrong))}</s> → <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div><div class="small">${toRubyHTML(x.text)}</div>`;
+    else if (x.t === 'ko-ans') d.innerHTML = `💬 ${toRubyHTML(x.text)} <button class="btn icon tiny">🔊</button>`;
+    else if (x.t === 'sys') d.innerHTML = x.html;
+    else d.innerHTML = escapeHTML(x.text) + (x.grade ? `<div class="small grade ${x.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[x.grade]} ${x.pct}%</div>` : '');
+    const b = d.querySelector('button');
+    if (b) b.onclick = () => { stopListening(); x.t === 'ko-ans' ? sayMixed(x.text) : say(x.jp); };
+    log.appendChild(d);
+    if (scroll) d.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }
+  const sys = html => draw({ t: 'sys', html });
+  // 저장하면서 그리기 (화면을 나간 뒤 도착한 답도 저장은 됨)
+  function add(x) {
+    conv.log.push(x); if (conv.log.length > CALL_LOG) conv.log.splice(0, conv.log.length - CALL_LOG);
+    conv.at = Date.now(); save();
+    if (alive()) draw(x);
+  }
 
   async function send(content) {
     busy = true; setLive('ゆき가 생각 중…');
-    history.push({ role: 'user', content });
+    const user = { role: 'user', content };
+    const resetNo = conv.resetNo || 0;
+    const job = (async () => {
+      const { raw, data } = await conversationTurn({ apiKey: S().apiKey, model: S().model, system, history: [...conv.history.slice(-CALL_SEND), user], tag: conv });
+      if ((conv.resetNo || 0) !== resetNo) return null;   // 기다리는 사이에 초기화됨
+      conv.history.push(user, { role: 'assistant', content: raw });
+      conv.history = conv.history.slice(-CALL_SEND);
+      return record(data);
+    })();
+    callPending.set(conv.id, job);
     try {
-      const { raw, data } = await conversationTurn({ apiKey: S().apiKey, model: S().model, system, history });
-      history.push({ role: 'assistant', content: raw });
-      await handleAI(data);
+      const next = await job;
+      busy = false;
+      if (alive()) { drawCost(); if (next) await perform(next); }
     } catch (e) {
-      history.pop();
-      add('sys', `⚠️ ${escapeHTML(e.message)}`);
-      setLive('');
-    } finally { busy = false; }
+      if (alive()) { sys(`⚠️ ${escapeHTML(e.message)}`); setLive(conv.history.length ? '🎤를 눌러 다시 말해 주세요' : ''); if (!conv.history.length) retryStart(); }
+    } finally { busy = false; if (callPending.get(conv.id) === job) callPending.delete(conv.id); }
+  }
+  function retryStart() {
+    sys('<button class="btn" id="cStart">다시 걸기</button>');
+    $('#cStart').onclick = e => { e.target.closest('.bubble').remove(); send('[start]'); };
   }
 
-  async function handleAI(d) {
-    if (ended) return;
-    if (d.correction && d.correction.right) {
-      if (d.reply_ja) jpBubble('ai', d.reply_ja, d.reply_ko);
-      add('fix', `<div>✍️ <s>${escapeHTML(toSurface(d.correction.wrong || ''))}</s> → <b>${toRubyHTML(d.correction.right)}</b></div><div class="small">${escapeHTML(d.correction.explain_ko || '')}</div>`);
-      if (d.reply_ja) await say(d.reply_ja);
-      await say(d.correction.right);
-      mode = 'retry'; target = d.correction.right;
-      setLive('👆 고친 표현을 한 번 따라 말해 보세요');
-      return autoListen();
-    }
+  // AI 답을 말풍선으로 저장하고, 소리 내어 읽을 것만 돌려줌. 교정(fix)은 글로만 보여주고 읽지 않음
+  function record(d) {
+    conv.mode = 'normal'; conv.target = '';
+    const speakList = [];
     if (d.ko_intent === 'translate' && d.suggest_ja) {
-      jpBubble('suggest', d.suggest_ja, '이렇게 말해 보세요');
-      await say(d.suggest_ja);
-      mode = 'repeat-suggest'; target = d.suggest_ja;
-      setLive('👆 따라 말해 보세요');
-      return autoListen();
+      conv.mode = 'repeat-suggest'; conv.target = d.suggest_ja;
+      add({ t: 'suggest', jp: d.suggest_ja, ko: '이렇게 말해 보세요' });
+      return { say: [() => say(d.suggest_ja)], live: '👆 따라 말해 보세요' };
     }
-    if (d.ko_intent === 'question' && d.ko_answer) {
-      add('ai ko-ans', `💬 ${escapeHTML(d.ko_answer)}`);
-      await speak(d.ko_answer, { lang: 'ko', rate: 1 });
-    }
-    if (d.reply_ja) { jpBubble('ai', d.reply_ja, d.reply_ko); await say(d.reply_ja); }
-    mode = 'normal'; target = '';
-    setLive('🎤를 눌러 대답하세요');
-    autoListen();
+    if (d.ko_intent === 'question' && d.ko_answer) { add({ t: 'ko-ans', text: d.ko_answer }); speakList.push(() => sayMixed(d.ko_answer)); }
+    if (d.reply_ja) { add({ t: 'ai', jp: d.reply_ja, ko: d.reply_ko || '' }); speakList.push(() => say(d.reply_ja)); }
+    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, text: d.correction.explain_ko || '' });
+    save();
+    return { say: speakList, live: '🎤를 눌러 대답하세요' };
   }
-
-  function autoListen() { if (S().autoListen && !ended) userTurn('ja'); }
+  async function perform({ say: list, live: msg }) {
+    setLive(msg);
+    for (const f of list) { if (!alive()) return; await f(); }
+    if (alive() && S().autoListen && !document.querySelector('.call-bar .listening')) userTurn('ja');
+  }
 
   async function userTurn(lang) {
-    if (busy || ended) return;
+    if (busy || !alive()) return;
     const btn = lang === 'ko' ? $('#cKo') : $('#cMic');
     if (!btn) return;
     btn.classList.add('listening');
     setLive(lang === 'ko' ? '● 한국어로 듣는 중…' : '● 듣는 중…');
     let alts = [];
-    try { ({ alternatives: alts } = await hear({ lang, onInterim: t => setLive('● ' + t) })); }
-    catch (e) { add('sys', `⚠️ ${escapeHTML(e.message)}`); }
+    try { ({ alternatives: alts } = await hear({ lang, silenceMs: S().callSilence * 1000, startTimeoutMs: 12000, maxMs: 90000, onInterim: t => { if (alive()) setLive('● ' + t); } })); }
+    catch (e) { if (alive()) sys(`⚠️ ${escapeHTML(e.message)}`); }
     finally { btn.classList.remove('listening'); }
-    if (ended) return;
+    if (!alive() || busy) return;
     if (!alts.length) { setLive('잘 못 들었어요. 🎤를 눌러 다시 말해 주세요.'); return; }
     const heard = alts[0];
-
-    if (lang === 'ko') { add('me ko', escapeHTML(heard)); return send(`[ko] ${heard}`); }
-
-    if (mode === 'retry' || mode === 'repeat-suggest') {
-      const r = scoreAttempt(target, alts, S().threshold);
-      const b = add('me', `${escapeHTML(heard)}<div class="small grade ${r.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[r.grade]} ${Math.round(r.score * 100)}%</div>`);
-      b.dataset.grade = r.grade;
-      const tag = mode === 'retry' ? '[retry]' : '[ja]';
-      mode = 'normal';
-      return send(`${tag} ${heard}`);
-    }
-    add('me', escapeHTML(heard));
+    if (lang === 'ko') { add({ t: 'me-ko', text: heard }); return send(`[ko] ${heard}`); }
+    if (conv.mode === 'repeat-suggest' && conv.target) {
+      const r = scoreAttempt(conv.target, alts, S().threshold);
+      add({ t: 'me', text: heard, grade: r.grade, pct: Math.round(r.score * 100) });
+    } else add({ t: 'me', text: heard });
     send(`[ja] ${heard}`);
   }
 
   $('#cMic').onclick = () => { if ($('#cMic').classList.contains('listening')) return stopListening(); userTurn('ja'); };
-  $('#cKo').onclick = () => { stopListening(); setTimeout(() => userTurn('ko'), 150); };
+  $('#cKo').onclick = () => { if ($('#cKo').classList.contains('listening')) return stopListening(); stopListening(); setTimeout(() => userTurn('ko'), 150); };
+  $('#cReset').onclick = () => {
+    if (!confirm('이 대화를 지우고 같은 주제로 처음부터 다시 할까요?')) return;
+    conv.resetNo = (conv.resetNo || 0) + 1;
+    Object.assign(conv, { history: [], log: [], cost: 0, turns: 0, mode: 'normal', target: '', at: Date.now() });
+    callPending.delete(conv.id); save(); callRoom(conv);
+  };
   $('#cEnd').onclick = () => {
-    ended = true; stopListening(); stopSpeaking();
-    add('sys', `통화 종료. 수고했어요! 👋<br>이번 통화: ${callUsage.turns}번 주고받음 · 비용 ${won(callUsage.cost)}`);
-    callUsage = null; setLive(''); $('.call-bar').innerHTML = '<button class="btn primary" id="again">다시 통화</button>'; $('#again').onclick = () => callScreen(); };
+    ended = true; stopListening(); stopSpeaking(); setLive('');
+    sys(`통화 종료. 수고했어요! 👋<br>${conv.turns}번 주고받음 · 비용 ${won(conv.cost)}<br>대화는 저장됐어요.`);
+    $('#cReset').remove();
+    $('.call-bar').innerHTML = '<button class="btn" id="again">이어서 통화</button><button class="btn primary" id="toList">목록으로</button>';
+    $('#again').onclick = () => callRoom(conv); $('#toList').onclick = () => go('call');
+  };
 
-  callUsage = { cost: 0, turns: 0 };
-  send('[start]');
+  conv.log.forEach(x => draw(x, false));
+  if (conv.log.length) setTimeout(() => { if (alive()) window.scrollTo(0, document.body.scrollHeight); }, 0);
+  const pending = callPending.get(conv.id);
+  if (pending) {           // 답을 기다리다 나갔던 대화: 도착하면 화면을 새로 그림
+    busy = true; setLive('ゆき가 생각 중…');
+    pending.catch(() => { }).then(() => { if (alive()) callRoom(conv); });
+  } else if (!conv.history.length) send('[start]');
+  else {
+    const last = conv.log[conv.log.length - 1];
+    setLive(last && last.t.startsWith('me') ? '마지막 말에 답을 못 받았어요. 🎤를 눌러 다시 말해 주세요' : conv.mode === 'repeat-suggest' ? '👆 따라 말해 보세요' : '🎤를 눌러 이어서 대답하세요');
+  }
 }
 
 // ---------- 설정 ----------
+// 화면에서 바꾼 값은 draft에만 담아 두고, "저장"을 눌러야 실제 설정(store.settings)에 적용
+let settingsDraft = null;
+const settingsDirty = () => !!settingsDraft && Object.keys(settingsDraft).some(k => settingsDraft[k] !== (store.settings[k] ?? ''));
+function saveSettings() {
+  const tokenChanged = settingsDraft.ghToken !== (store.settings.ghToken || '');
+  Object.assign(store.settings, settingsDraft);
+  if (tokenChanged) store.syncGistId = null;
+  save(true); applyFurigana();
+  if (tokenChanged && store.settings.ghToken) syncNow();
+}
 function settingsScreen() {
-  const s = S();
+  const { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, ghToken = '' } = S();
+  const s = settingsDraft = { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, ghToken };
   const jaVoices = voicesFor('ja');
   render(`<h1>⚙️ 설정</h1>
     <div class="card">
@@ -1144,7 +1234,8 @@ function settingsScreen() {
         <option value="claude-sonnet-5-5">Sonnet 5.5 · 균형 · 10분 통화 약 230원</option>
         <option value="claude-haiku-5-5">Haiku 5.5 · 가장 빠름 · 10분 통화 약 10원</option>
       </select></label>
-      <p class="muted small">이번 달 사용: ${(() => { const m = store.usage[monthKey()]; return m ? `${m.calls}회 · 입력 ${m.input.toLocaleString()} / 출력 ${m.output.toLocaleString()} 토큰 · ${won(m.cost)}` : '아직 없음'; })()}<br>(이 기기에서 쓴 것만 계산한 추정치. 정확한 금액은 Console의 Usage에서 확인)</p>
+      <p class="small"><b>💰 이번 달 비용</b> ${(m => m.calls ? `${won(m.cost)}<br><span class="muted">${m.calls}회 · 입력 ${m.input.toLocaleString()} / 출력 ${m.output.toLocaleString()} 토큰</span>` : '아직 없음')(monthUsage())}</p>
+      <p class="muted tinytext">${costNote} 동기화를 켜면 기기별 사용량을 더해서 보여줘요.</p>
     </div>
     <div class="card">
       <h3>표시·음성</h3>
@@ -1154,8 +1245,10 @@ function settingsScreen() {
       <button class="btn" id="testVoice">🔊 테스트: ビールを二つください</button>
       <label>OK 기준 <span id="thV">${Math.round(s.threshold * 100)}%</span><input type="range" id="th" min="0.6" max="1" step="0.05" value="${s.threshold}"></label>
       <p class="muted small">음성인식 결과와 목표 문장의 가나가 이 비율 이상 같으면 OK.</p>
-      <label>말 끝 대기 시간 <span id="silV">${s.silence}초</span><input type="range" id="sil" min="0.5" max="4" step="0.5" value="${s.silence}"></label>
+      <label>말 끝 대기 시간 · 수업·복습 <span id="silV">${s.silence}초</span><input type="range" id="sil" min="0.5" max="4" step="0.5" value="${s.silence}"></label>
       <p class="muted small">이 시간 동안 조용하면 말이 끝난 걸로 보고 채점해요. 생각하며 천천히 말한다면 늘리세요. 다 말했으면 🎤 버튼을 다시 눌러 바로 채점할 수도 있어요.</p>
+      <label>말 끝 대기 시간 · 전화 회화 <span id="csilV">${s.callSilence}초</span><input type="range" id="csil" min="1" max="8" step="0.5" value="${s.callSilence}"></label>
+      <p class="muted small">전화 회화에서 이 시간 동안 조용하면 말이 끝난 걸로 봐요. 🎤를 다시 누르면 바로 보내요.</p>
     </div>
     <div class="card">
       <h3>기기 간 동기화 (선택)</h3>
@@ -1174,19 +1267,28 @@ function settingsScreen() {
     </div>
     <div class="card"><h3>데이터</h3><button class="btn danger" id="reset">진도·복습·오답 기록 초기화</button>
       <p class="muted small">모은 문장과 단어장은 지워지지 않아요. 동기화를 켜 두었다면 다른 기기의 기록이 다시 합쳐질 수 있어요.</p></div>
-    <p class="muted small center">설정은 바로 저장돼요.</p>`);
+    <div class="save-bar"><span class="small" id="dirtyMsg"></span><button class="btn primary" id="saveSet">저장</button></div>`);
+  const changed = () => {
+    const d = settingsDirty();
+    $('#saveSet').disabled = !d; $('#dirtyMsg').textContent = d ? '저장하지 않은 변경이 있어요' : '저장을 눌러야 설정이 적용돼요';
+  };
+  changed();
+  $('#saveSet').onclick = () => { saveSettings(); changed(); toast('✅ 설정을 저장했어요'); };
   $('#model').value = s.model;
-  $('#apiKey').onchange = e => { s.apiKey = e.target.value.trim(); save(); };
-  $('#model').onchange = e => { s.model = e.target.value; save(); };
-  $('#furi').onchange = e => { s.furigana = e.target.checked; save(); applyFurigana(); };
-  $('#rate').oninput = e => { s.rate = Number(e.target.value); $('#rateV').textContent = s.rate; save(); };
-  $('#voice').onchange = e => { s.voiceJa = e.target.value; save(); };
-  $('#testVoice').onclick = () => say('ビールを二[ふた]つください。');
-  $('#th').oninput = e => { s.threshold = Number(e.target.value); $('#thV').textContent = Math.round(s.threshold * 100) + '%'; save(); };
-  $('#sil').oninput = e => { s.silence = Number(e.target.value); $('#silV').textContent = s.silence + '초'; save(); };
-  $('#ghToken').onchange = e => { s.ghToken = e.target.value.trim(); store.syncGistId = null; save(true); };
+  $('#apiKey').oninput = e => { s.apiKey = e.target.value.trim(); changed(); };
+  $('#model').onchange = e => { s.model = e.target.value; changed(); };
+  $('#furi').onchange = e => { s.furigana = e.target.checked; changed(); };
+  $('#rate').oninput = e => { s.rate = Number(e.target.value); $('#rateV').textContent = s.rate; changed(); };
+  $('#voice').onchange = e => { s.voiceJa = e.target.value; changed(); };
+  $('#testVoice').onclick = () => speak('ビールを二つください。', { rate: s.rate, voiceName: s.voiceJa });
+  $('#th').oninput = e => { s.threshold = Number(e.target.value); $('#thV').textContent = Math.round(s.threshold * 100) + '%'; changed(); };
+  $('#sil').oninput = e => { s.silence = Number(e.target.value); $('#silV').textContent = s.silence + '초'; changed(); };
+  $('#csil').oninput = e => { s.callSilence = Number(e.target.value); $('#csilV').textContent = s.callSilence + '초'; changed(); };
+  $('#ghToken').oninput = e => { s.ghToken = e.target.value.trim(); changed(); };
   $('#syncNow').onclick = async () => {
-    const info = $('#syncInfo'); info.textContent = '동기화 중…';
+    const info = $('#syncInfo');
+    if (s.ghToken !== (store.settings.ghToken || '')) { info.textContent = '토큰이 바뀌었어요. 아래 저장을 먼저 눌러 주세요.'; return; }
+    info.textContent = '동기화 중…';
     const ok = await syncNow();
     info.textContent = ok ? '✅ 동기화 완료 (' + new Date().toLocaleTimeString('ko-KR') + ')' : '⚠️ ' + (syncStatus.error || '토큰을 먼저 넣어주세요');
   };
@@ -1198,7 +1300,12 @@ function settingsScreen() {
 }
 
 // 동기화: 앱을 열 때·화면을 떠날 때·공부한 뒤 15초 후
-initSync({ store, save, token: () => S().ghToken, onChanged: () => { fixVocab(); if (!document.querySelector('.listening')) route(); } });
+initSync({ store, save, token: () => S().ghToken, onChanged: () => {
+  fixVocab();
+  // 통화·설정 중이거나 질문 창이 열려 있으면 화면을 다시 그리지 않음 (하던 일이 끊김)
+  if (document.querySelector('.listening, .modal') || settingsDraft || location.hash.startsWith('#call/')) return;
+  keepScroll(route);
+} });
 route();
 syncNow();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') syncNow(); });

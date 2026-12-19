@@ -226,6 +226,41 @@ export function speak(text, { lang = 'ja', rate = 0.9, voiceName } = {}) {
     speechSynthesis.speak(u);
   });
 }
+// 한국어 문장 속 일본어를 일본어 음성으로 바꿔 읽기: 글자 종류로 나눠서 차례로 재생
+const JA_RUN = /[ぁ-ゖァ-ヺー一-鿿々](?:[ぁ-ゖァ-ヺー一-鿿々、。？！・〜\d]|\s(?=[ぁ-ゖァ-ヺー一-鿿々]))*/g;
+const PARTICLE = { は: 'わ', へ: 'え' }; // 조사만 따로 말할 때의 발음
+export function splitMixed(text) {
+  const t = toSpeech(text).replace(/[「」『』"“”]/g, '');
+  const out = [];
+  const push = (lang, s) => {
+    if (/[\p{L}\p{N}]/u.test(s)) out.push({ lang, text: s.trim() });
+  };
+  let last = 0;
+  for (const m of t.matchAll(JA_RUN)) {
+    push('ko', t.slice(last, m.index));
+    push('ja', PARTICLE[m[0]] || m[0]);
+    last = m.index + m[0].length;
+  }
+  push('ko', t.slice(last));
+  return out;
+}
+export function speakMixed(text, { rate = 1, voiceName } = {}) {
+  return new Promise(resolve => {
+    const parts = splitMixed(text);
+    if (!('speechSynthesis' in window) || !parts.length) return resolve();
+    speechSynthesis.cancel();
+    parts.forEach((p, i) => {
+      const u = new SpeechSynthesisUtterance(p.text);
+      u.lang = p.lang === 'ko' ? 'ko-KR' : 'ja-JP';
+      const v = pickVoice(p.lang, p.lang === 'ja' ? voiceName : undefined);
+      if (v) u.voice = v;
+      u.rate = p.lang === 'ja' ? rate : 1;
+      u.onerror = () => resolve();              // 중간에 멈추면(cancel) 여기로 옴
+      if (i === parts.length - 1) u.onend = () => resolve();
+      speechSynthesis.speak(u);
+    });
+  });
+}
 export function stopSpeaking() { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
 
 // ---------- 음성인식 ----------
