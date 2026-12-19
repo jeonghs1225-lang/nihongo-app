@@ -253,3 +253,8 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .conj { width: 100%; border-collapse: collapse; } .conj tr { border-top: 1px solid var(--line); }
 .conj th { text-align: left; font-size: .95rem; font-weight: 600; color: var(--muted); padding: 8px 10px 8px 0; white-space: nowrap; }
 .conj .form { font-size: 1.3rem; line-height: 1.9; font-weight: 600; padding: 4px 8px 4px 0; } .conj .how { font-size: .95rem; color: var(--muted); text-align: right; white-space: nowrap; }
+
+/* 13차: 수업 → 활용 연습 바로가기 */
+.form-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .form-links .small { flex: 0 0 100%; }
+.rules-adj .rule td { padding-right: 6px; } .rules-adj .rule td:first-child:not([colspan]) { width: 20%; white-space: nowrap; } .rules-adj .rule td.ex { white-space: nowrap; }
+.stepper.wrap { flex-wrap: wrap; gap: 6px 4px; }

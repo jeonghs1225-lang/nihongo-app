@@ -3,7 +3,7 @@
 
 const API = 'https://api.github.com';
 const FILE = 'nihongo-data.json';
-const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage'];
+const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests'];
 
 let ctx = null;          // { store, save(fromSync), token(), onChanged() }
 let timer = null, busy = false;
@@ -75,6 +75,8 @@ export function merge(a, b) {
   };
   o.saved = list(a.saved, b.saved, x => x.jp, 's:');
   o.vocab = list(a.vocab, b.vocab, x => x.w, 'v:');
+  o.tests = { ...b.tests }; // 과 테스트 점수는 최근 것
+  for (const [k, t] of Object.entries(a.tests || {})) if (!(o.tests[k]?.at > t.at)) o.tests[k] = t;
   o.usage = { ...b.usage };
   for (const [k, u] of Object.entries(a.usage || {})) {
     const w = o.usage[k];
