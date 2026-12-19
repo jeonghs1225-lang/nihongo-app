@@ -9,7 +9,7 @@ import { scoreWithAlts, ALT_TEXTS } from './answers.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
 import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
-  speak, speakMixed, speakLong, stopSpeaking, listen, switchListening, clearListening, pauseListening, resumeListening, stopListening, recognitionSupported, voicesFor,
+  speak, speakMixed, speakLong, stopSpeaking, setVolume, listen, switchListening, clearListening, pauseListening, resumeListening, stopListening, recognitionSupported, voicesFor,
 } from './speech.js';
 import { askInLesson, conversationSystem, conversationTurn, setUsageHook } from './tutor.js';
 
@@ -55,7 +55,8 @@ const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${usd * 1450 < 10 ? 
 const LEVELS = [LEVEL1, LEVEL2, LEVEL3];
 const ALL = LEVELS.flatMap(L => L.lessons.map(l => Object.assign(l, { level: L.id })));
 const lessonNum = l => LEVELS[l.level - 1].lessons.indexOf(l) + 1;
-const exHTML = ex => toRubyHTML(ex).replaceAll('|', '<wbr>'); // 제목 예문: |는 줄을 바꿔도 되는 자리
+// 제목 예문: |는 줄을 바꿔도 되는 자리, {}는 그 과의 구문 (색을 다르게)
+const exHTML = ex => toRubyHTML(ex).replaceAll('|', '<wbr>').replaceAll('{', '<span class="pt">').replaceAll('}', '</span>');
 const lessonLabel = l => `레벨 ${l.level} · ${lessonNum(l)}과`;
 const DRILL_PAGE = 4;     // 바꿔 말하기 한 번에 보여줄 문장 수
 const DRILL_NEED = 4;     // 완료에 필요한 바꿔 말하기 OK 수
@@ -86,7 +87,7 @@ registerReadings(ALL.flatMap(l => {
   const it = lessonItems(l);
   return [...it.ex, ...it.follow, ...it.drills].map(x => x.jp)
     .concat([...l.drills, ...l.follow].flatMap(d => (d.w || []).map(w => w[0])));
-}).concat(FORMS.flatMap(f => f.items.map(x => x.jp)), Object.values(TESTS).flatMap(t => t.flatMap(x => [x.jp, ...x.w.map(w => w[0])])), ALT_TEXTS));
+}).concat(FORMS.flatMap(f => f.items.map(x => x.jp)), Object.values(TESTS).flatMap(t => t.flat().flatMap(x => [x.jp, ...x.w.map(w => w[0])])), ALT_TEXTS));
 const lessonOf = id => ALL.find(l => l.id === id);
 const lessonIdOfCard = cid => cid.split('-').slice(0, 2).join('-');
 
@@ -159,7 +160,7 @@ function holdScreen(oldHash, newHash) {
   if (a === 'lesson' && !['', 'lesson'].includes(b)) fromLesson = oldHash;
   else if (['', 'lesson'].includes(b)) fromLesson = '';
   if (!['settings', 'forms'].includes(b) && !held.has(newHash)) held.clear();
-  if ((b === 'settings' && !['settings', 'call'].includes(a)) || (a === 'lesson' && b === 'forms')) {
+  if ((b === 'settings' && !['settings', 'call'].includes(a)) || (a === 'lesson' && b === 'forms') || (a === '' && b === 'test')) {
     const y = window.scrollY;
     // 목록 화면은 새로 그리고 위치만 되돌림 (설정에서 동기화하면 목록이 바뀔 수 있음)
     const nodes = ['', 'saved', 'vocab'].includes(a) ? null : [...main.childNodes];
@@ -206,6 +207,29 @@ document.getElementById('back').onclick = () => {
   go(here !== 'lesson' ? fromLesson.slice(1) : '');
 };
 document.getElementById('gear').onclick = () => go('settings');
+
+// ---------- 볼륨 (모든 화면의 위쪽 🔊) ----------
+// 설정의 "저장"과 상관없이 바로 적용. 기기마다 따로 저장 (동기화 안 함)
+const volBtn = document.getElementById('vol');
+const volIcon = () => { const v = store.ui.volume ?? 1; volBtn.textContent = v === 0 ? '🔇' : v < 0.5 ? '🔉' : '🔊'; };
+setVolume(store.ui.volume ?? 1); volIcon();
+volBtn.onclick = () => {
+  const open = document.querySelector('.vol-pop');
+  if (open) return open.remove();
+  const v = Math.round((store.ui.volume ?? 1) * 100);
+  const d = document.createElement('div');
+  d.className = 'vol-pop';
+  d.innerHTML = `<div class="row"><span>🔉</span><input type="range" min="0" max="100" step="5" value="${v}" aria-label="볼륨"><b>${v}%</b></div>
+    <div class="row"><button class="btn tiny">소리 확인</button><span class="muted tinytext">다음에 읽는 소리부터 적용돼요. 더 크게 들으려면 기기 볼륨을 올려 주세요.</span></div>`;
+  document.querySelector('.top').appendChild(d);
+  const inp = d.querySelector('input');
+  inp.oninput = () => { store.ui.volume = inp.value / 100; setVolume(store.ui.volume); d.querySelector('b').textContent = inp.value + '%'; volIcon(); };
+  inp.onchange = () => save();
+  d.querySelector('button').onclick = () => { if (!document.querySelector('.listening')) say('こんにちは。'); };
+};
+// 바깥을 누르거나 화면을 옮기면 닫힘
+document.addEventListener('pointerdown', e => { if (!e.target.closest('.vol-pop, #vol')) document.querySelector('.vol-pop')?.remove(); });
+window.addEventListener('hashchange', () => document.querySelector('.vol-pop')?.remove());
 
 // ---------- 모은 문장 (여러 과에 걸쳐 직접 고른 문장) ----------
 const isSaved = jp => store.saved.some(x => x.jp === jp);
@@ -259,7 +283,7 @@ function vocabExamples(x) {
 }
 function vocabSrc(w, r, lid) {
   const own = lessonOf(lid) && findExampleIn(lessonOf(lid), w, r);
-  const inTest = !own && (TESTS[lid] || []).find(x => x.w.some(y => y[0] === w));
+  const inTest = !own && (TESTS[lid] || []).flat().find(x => x.w.some(y => y[0] === w));
   if (inTest) return { lid, jp: inTest.jp, ko: inTest.ko };
   const order = [lessonOf(lid), ...ALL.filter(l => l.id !== lid)].filter(Boolean);
   for (const l of order) { const hit = findExampleIn(l, w, r); if (hit) return { lid, jp: hit.jp, ko: hit.ko }; }
@@ -443,6 +467,7 @@ function resultHTML(r) {
   return `<div class="grade ${r.grade}">${label} <span class="pct">${Math.round(r.score * 100)}%</span></div>
     <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b></div>
     ${r.alt ? '<div class="small alt-ok">👍 이 표현도 맞아요! 위는 수업에서 쓴 문장이에요.</div>' : ''}
+    ${r.grade !== 'ok' && r.expKana.startsWith('ううん') ? '<div class="small">💡 ううん은 가운데를 낮췄다가 다시 올려요 (높-낮-높). 앞부분이 안 잡히면 ううん 뒤에서 잠깐 쉬어 보세요.</div>' : ''}
     ${r.specialMiss ? '<div class="small">⚠️ 장음(ー)·촉음(っ) 길이를 확인하세요. 한 박자 차이로 다른 단어가 돼요.</div>' : ''}
     ${r.grade !== 'ok' ? `<div class="kana">목표 발음: ${kana} <span class="muted">(빨간 글자를 확인)</span></div>` : ''}`;
 }
@@ -474,12 +499,14 @@ function homeScreen() {
         const isDone = store.progress[l.id]?.done;
         const pct = Math.round(progressOf(l).pct * 100);
         const nWrong = wrongItems(l).length;
-        return `<button class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
+        const t = store.tests[l.id];
+        return `<div class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
           <span class="num">${i + 1}</span>
-          <span class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? exHTML(l.ex) : escapeHTML(l.pattern)}</b>${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.title)} · ${escapeHTML(l.ko)}</small>
-            ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
-          <span class="chk">${nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : '›'}</span>
-        </button>`;
+          <button class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? exHTML(l.ex) : escapeHTML(l.pattern)}</b>${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.title)} · ${escapeHTML(l.ko)}</small>
+            ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</button>
+          <span class="side"><span class="chk">${nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : '›'}</span>
+            <button class="btn test-btn" data-test="${l.id}" aria-label="${i + 1}과 테스트">📝 ${t ? `${t.ok}/${t.n}` : '테스트'}</button></span>
+        </div>`;
       }).join('')}
     </div>`;
     }).join('')}
@@ -496,6 +523,7 @@ function homeScreen() {
     store.ui[k] = !store.ui[k]; save(); keepScroll(homeScreen);
   });
   $$('.lesson-item').forEach(b => b.onclick = () => go(`lesson/${b.dataset.id}/${store.lastStep[b.dataset.id] || 0}`));
+  $$('.test-btn').forEach(b => b.onclick = e => { e.stopPropagation(); go('test/' + b.dataset.test); });
 }
 
 // ---------- 수업 ----------
@@ -596,7 +624,7 @@ function lessonScreen(id, step) {
       : `<div class="card center"><div class="big-emoji">👍</div><p>틀린 문장이 없어요.</p><p class="muted small">예문·따라 말하기·바꿔 말하기에서 정확도가 80% 미만인 문장이 여기에 모여요.</p></div>`;
   }
 
-  if (step === 3) body += `<button class="btn wide" id="toTest2">📝 이 과 테스트 보기 (새 문장 ${TESTS[id].length}개)</button>`;
+  if (step === 3) body += `<button class="btn wide" id="toTest2">📝 이 과 테스트 보기 (새 문장 ${TESTS[id][0].length}개씩 ${TESTS[id].length}세트)</button>`;
   render(`${head}${stepper}${body}${nav}
     <button class="fab" id="koAsk" title="한국어로 질문">🇰🇷<span>질문</span></button>`);
 
@@ -719,26 +747,30 @@ const bindMissed = (list, lidOf) => $$('.missed').forEach(box => bindSentenceCar
 function lessonTestScreen(id) {
   const l = lessonOf(id);
   if (!l || !TESTS[id]) return go('');
+  // 지난번에 끝낸 세트의 다음 세트 (예전 기록에는 set이 없음 = 1세트)
+  const last = store.tests[id];
+  const set = last ? ((last.set || 0) + 1) % TESTS[id].length : 0;
   speakTest({
-    queue: shuffle(TESTS[id].map(x => ({ ...x, lid: id }))), title: `${lessonLabel(l)} 테스트`,
-    again: () => lessonTestScreen(id), exitText: '수업으로', exit: `lesson/${id}/${store.lastStep[id] || 0}`,
-    onFinish: (ok, n) => { store.tests[id] = { ok, n, at: Date.now() }; save(); },
+    queue: shuffle(TESTS[id][set].map(x => ({ ...x, lid: id }))), title: `${lessonLabel(l)} 테스트 ${set + 1}세트`,
+    again: () => lessonTestScreen(id), againText: '다른 세트 풀기',
+    ...(fromLesson ? { exitText: '수업으로', exit: fromLesson.slice(1) } : { exitText: '홈으로', exit: '' }),
+    onFinish: (ok, n) => { store.tests[id] = { ok, n, at: Date.now(), set }; save(); },
   });
 }
 
 // ---------- 말하기 테스트 공용 ----------
 // queue: [{ jp, ko, sp, ctx, lid, w }]. onFinish는 처음 한 바퀴의 점수만 받음 ("틀린 것만 다시"는 제외)
-function speakTest({ queue, title, again, exitText, exit, onFinish = null }) {
+function speakTest({ queue, title, again, againText = '한 번 더', exitText, exit, onFinish = null }) {
   const missed = [];
   let correct = 0;
   const show = i => {
     if (i >= queue.length) {
       if (onFinish) onFinish(correct, queue.length);
       render(`<div class="card center"><div class="big-emoji">${correct === queue.length ? '🎉' : '✨'}</div><div class="muted small">${escapeHTML(title)}</div><h2>${queue.length}문장 중 ${correct}개 OK</h2>
-        <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">한 번 더</button><button class="btn" id="exit">${exitText}</button></div></div>
+        <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">${againText}</button><button class="btn" id="exit">${exitText}</button></div></div>
         ${missedHTML(missed)}`);
       bindMissed(missed, c => c.lid || null);
-      if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, exitText, exit });
+      if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, againText, exitText, exit });
       $('#again').onclick = again; $('#exit').onclick = () => go(exit);
       return;
     }
@@ -1105,7 +1137,7 @@ const costNote = '<b>오차</b>: 달러 금액은 API가 알려준 실제 토큰
 function callScreen(id) {
   if (!S().apiKey) {
     render(`<div class="card center"><div class="big-emoji">📞</div><h2>전화 회화</h2>
-      <p>AI 친구 「ゆき」와 통화하듯 대화해요.<br>틀린 표현은 글로 고쳐 주고, 한국어로 말하면 일본어로 바꿔주거나 질문에 답해줘요.</p>
+      <p>AI 친구 「ゆき」와 통화하듯 대화해요.<br>틀린 표현은 글로 고쳐 주고, 한국어로 말하면 일본어로 답하면서 그 말을 일본어로 어떻게 하는지도 글로 보여줘요.</p>
       <p class="muted">설정에서 Claude API 키를 먼저 넣어주세요.</p><button class="btn primary" id="toSet">설정으로</button></div>`);
     $('#toSet').onclick = () => go('settings'); return;
   }
@@ -1169,7 +1201,7 @@ function callRoom(conv) {
     const d = document.createElement('div');
     d.className = 'bubble ' + ({ 'ko-ans': 'ai ko-ans', 'me-ko': 'me ko' }[x.t] || x.t);
     if (x.t === 'ai' || x.t === 'suggest') d.innerHTML = `<div class="jp">${toRubyHTML(x.jp)}</div>${x.ko ? `<div class="ko">${escapeHTML(x.ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>${x.hard ? '<div class="small muted">💡 전화 회화에서 다루기엔 어려운 주제예요. 더 쉬운 질문으로 바꿔 보세요.</div>' : ''}${x.src?.length ? `<div class="src-list small muted">🔎 찾아본 자료: ${x.src.map(s => `<a href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(s.title)}</a>`).join(' · ')}</div>` : ''}`;
-    else if (x.t === 'fix') d.innerHTML = `<div>✍️ ${x.mix ? '<span class="small">전부 일본어로:</span>' : `<s>${escapeHTML(toSurface(x.wrong))}</s> →`} <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div><div class="small">${toRubyHTML(x.text)}</div>`;
+    else if (x.t === 'fix') d.innerHTML = `<div>✍️ ${x.ko ? '<span class="small">일본어로 말하면:</span>' : x.mix ? '<span class="small">전부 일본어로:</span>' : `<s>${escapeHTML(toSurface(x.wrong))}</s> →`} <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div><div class="small">${toRubyHTML(x.text)}</div>`;
     else if (x.t === 'ko-ans') d.innerHTML = `💬 ${toRubyHTML(x.text)} <button class="btn icon tiny">🔊</button>`;
     else if (x.t === 'sys') d.innerHTML = x.html;
     else d.innerHTML = koPart(escapeHTML(x.text)) + (x.grade ? `<div class="small grade ${x.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[x.grade]} ${x.pct}%</div>` : '');
@@ -1196,7 +1228,7 @@ function callRoom(conv) {
       if ((conv.resetNo || 0) !== resetNo) return null;   // 기다리는 사이에 초기화됨
       conv.history.push(user, { role: 'assistant', content: raw });
       conv.history = conv.history.slice(-CALL_SEND);
-      return record(data, { mix: content.startsWith('[mix]'), src: sources });
+      return record(data, { mix: content.startsWith('[mix]'), ko: content.startsWith('[ko]'), src: sources });
     })();
     callPending.set(conv.id, job);
     try {
@@ -1213,7 +1245,7 @@ function callRoom(conv) {
   }
 
   // AI 답을 말풍선으로 저장하고, 소리 내어 읽을 것만 돌려줌. 교정(fix)은 글로만 보여주고 읽지 않음
-  function record(d, { mix = false, src = [] } = {}) {
+  function record(d, { mix = false, ko = false, src = [] } = {}) {
     conv.mode = 'normal'; conv.target = '';
     const speakList = [];
     if (d.ko_intent === 'translate' && d.suggest_ja) {
@@ -1223,7 +1255,7 @@ function callRoom(conv) {
     }
     if (d.ko_intent === 'question' && d.ko_answer) { add({ t: 'ko-ans', text: d.ko_answer }); speakList.push(() => sayMixed(d.ko_answer)); }
     if (d.reply_ja) { add({ t: 'ai', jp: d.reply_ja, ko: d.reply_ko || '', ...(src.length ? { src } : {}), ...(d.too_hard ? { hard: true } : {}) }); speakList.push(() => sayLong(d.reply_ja)); }
-    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, text: d.correction.explain_ko || '', ...(mix ? { mix: true } : {}) });
+    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, text: d.correction.explain_ko || '', ...(mix ? { mix: true } : {}), ...(ko ? { ko: true } : {}) });
     save();
     return { say: speakList, live: '🎤를 눌러 대답하세요' };
   }

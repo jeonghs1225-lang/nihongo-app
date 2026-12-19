@@ -258,3 +258,12 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .form-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .form-links .small { flex: 0 0 100%; }
 .rules-adj .rule td { padding-right: 6px; } .rules-adj .rule td:first-child:not([colspan]) { width: 20%; white-space: nowrap; } .rules-adj .rule td.ex { white-space: nowrap; }
 .stepper.wrap { flex-wrap: wrap; gap: 6px 4px; }
+
+/* 14차: 제목 속 구문 색, 홈 테스트 버튼, 볼륨 */
+.ex .pt { color: var(--accent); }
+.lesson-item > button.txt { min-width: 0; align-items: stretch; text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.lesson-item .side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.test-btn { padding: 6px 9px; font-size: .8rem; white-space: nowrap; background: var(--bg); }
+.top { flex-wrap: nowrap; }
+.vol-pop { position: absolute; top: 100%; right: 8px; width: min(320px, calc(100vw - 16px)); padding: 8px 14px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+.vol-pop .row { flex-wrap: nowrap; } .vol-pop b { min-width: 3em; text-align: right; } .vol-pop .btn { flex: none; padding: 6px 10px; }

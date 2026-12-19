@@ -171,12 +171,15 @@ function alignKana(exp, tok, kata = []) {
 
 // target: 루비 표기 원문, alternatives: 인식 후보 문자열 배열
 // 표기(히라가나·가타카나·한자)와 상관없이 발음(가나)만 비교한다.
+// ううん(아니)은 음성인식이 거의 항상 うーん·う〜ん·ううーん으로 적음 → 목표에 ううん이 있으면 같은 말로 봄
+const UUN = /[うウ][うウぅゥー〜~～]+[んン]/g;
 export function scoreAttempt(target, alternatives, threshold = 0.85) {
+  const fixUun = target.includes('ううん') ? s => s.replace(UUN, 'ううん') : s => s;
   const expKana = normalize(toReading(target));
   const kata = katakanaMask(target);
   let best = { score: -1, heard: '', gotKana: '', marks: [] };
   for (const alt of alternatives) {
-    const r = alignKana(expKana, tokenize(alt), kata.length === expKana.length ? kata : []);
+    const r = alignKana(expKana, tokenize(fixUun(alt)), kata.length === expKana.length ? kata : []);
     if (r.score > best.score) best = { ...r, heard: alt };
   }
   const marks = best.marks;
@@ -204,6 +207,10 @@ let voices = [];
 function loadVoices() { voices = speechSynthesis.getVoices(); }
 if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
 
+// 읽어주는 소리 크기 (0~1). 휴대폰 자체 볼륨보다 크게는 못 함
+let volume = 1;
+export function setVolume(v) { volume = v; }
+
 export function voicesFor(lang) { return voices.filter(v => v.lang.replace('_', '-').startsWith(lang)); }
 
 function pickVoice(lang, preferredName) {
@@ -221,7 +228,7 @@ export function speak(text, { lang = 'ja', rate = 0.9, voiceName } = {}) {
     u.lang = lang === 'ko' ? 'ko-KR' : 'ja-JP';
     const v = pickVoice(lang, voiceName);
     if (v) u.voice = v;
-    u.rate = rate;
+    u.rate = rate; u.volume = volume;
     u.onend = u.onerror = () => resolve();
     speechSynthesis.speak(u);
   });
@@ -256,7 +263,7 @@ function playParts(parts, { rate = 1, voiceName } = {}) {
       u.lang = p.lang === 'ko' ? 'ko-KR' : 'ja-JP';
       const v = pickVoice(p.lang, p.lang === 'ja' ? voiceName : undefined);
       if (v) u.voice = v;
-      u.rate = p.lang === 'ja' ? rate : 1;
+      u.rate = p.lang === 'ja' ? rate : 1; u.volume = volume;
       u.onerror = () => resolve();              // 중간에 멈추면(cancel) 여기로 옴
       if (i === parts.length - 1) u.onend = () => resolve();
       speechSynthesis.speak(u);
