@@ -244,9 +244,11 @@ export function splitMixed(text) {
   push('ko', t.slice(last));
   return out;
 }
-export function speakMixed(text, { rate = 1, voiceName } = {}) {
+export const speakMixed = (text, opts) => playParts(splitMixed(text), opts);
+// 긴 일본어는 문장마다 나눠서 재생 (크롬은 한 번에 길게 읽으면 중간에 끊김)
+export const speakLong = (text, opts) => playParts((text.match(/[^。！？!?]+[。！？!?」]*/g) || []).map(t => ({ lang: 'ja', text: t })), opts);
+function playParts(parts, { rate = 1, voiceName } = {}) {
   return new Promise(resolve => {
-    const parts = splitMixed(text);
     if (!('speechSynthesis' in window) || !parts.length) return resolve();
     speechSynthesis.cancel();
     parts.forEach((p, i) => {
@@ -270,25 +272,69 @@ let current = null;
 
 // 말 중간에 쉬어도 끝내지 않음: silenceMs 동안 새 소리가 없을 때만 종료.
 // 브라우저가 중간에 인식을 끊으면(안드로이드에서 흔함) 자동으로 다시 켜서 이어 붙임.
-// onInterim(text): 중간 결과 표시용. 반환: { alternatives: string[] } (빈 배열이면 못 알아들음)
+// 말하는 도중 switchListening()으로 일본어↔한국어 인식을 바꿀 수 있음 (앞에서 말한 내용은 그대로 이어 붙음)
+// onInterim(text): 중간 결과 표시용, 바꿔 말한 한국어는 《수학》처럼 표시. onLang(lang, ready): 인식 언어가 바뀔 때
+// 반환: { alternatives: string[], langs: 실제로 말한 언어들 } (빈 배열이면 못 알아들음)
 let session = null;
 
-export function listen({ lang = 'ja', onInterim, silenceMs = 2000, startTimeoutMs = 8000, maxMs = 30000 } = {}) {
+export function listen({ lang = 'ja', onInterim, onLang, silenceMs = 2000, startTimeoutMs = 8000, maxMs = 30000 } = {}) {
   return new Promise((resolve, reject) => {
     if (!SR) return reject(new Error('이 브라우저는 음성인식을 지원하지 않아요. (Chrome 또는 Safari 권장)'));
     stopListening();
     stopSpeaking();
-    const segments = [];        // 확정된 구간들: 각 구간은 후보 배열
+    const segments = [];        // 확정된 구간들: { lang, alts: 후보 배열 }
     let segInterim = '';        // 현재 구간의 중간 결과
     let segFinals = [];         // 현재 인식기 세션에서 확정된 구간들
     let heardAt = 0;            // 마지막으로 소리를 들은 시각
     const startedAt = Date.now();
+    let waitFrom = startedAt, waitMs = startTimeoutMs; // 아직 소리가 없을 때 언제부터 얼마나 기다릴지
+    let switching = false;
     let done = false;
     let timer = null;
-    const me = { stop: () => finish() };
+    const me = { stop: () => finish(), switchLang };
     session = me;
 
-    const text = () => [...segments, ...segFinals].map(a => a[0]).join('') + segInterim;
+    const collect = () => [...segments, ...segFinals.map(alts => ({ lang, alts })), ...(segInterim ? [{ lang, alts: [segInterim] }] : [])].filter(s => s.alts[0].trim());
+    // 구간을 이어 붙임. 언어가 섞였으면 한국어 부분을 《》로 감쌈
+    const join = list => {
+      const mixed = new Set(list.map(s => s.lang)).size > 1;
+      let out = '';
+      list.forEach((s, i) => {
+        const ko = mixed && s.lang === 'ko';
+        if (ko && list[i - 1]?.lang !== 'ko') out += '《';
+        out += ko ? (out.endsWith('《') ? '' : ' ') + s.alts[0].trim() : s.alts[0];
+        if (ko && list[i + 1]?.lang !== 'ko') out += '》';
+      });
+      return out;
+    };
+    const text = () => join(collect());
+    function commit() {
+      segments.push(...collect().slice(segments.length));
+      segFinals = []; segInterim = '';
+    }
+    // 인식 언어 바꾸기: 지금 인식기를 멈춰 마지막 말을 확정한 뒤, 다른 언어로 바로 다시 켬
+    function switchLang() {
+      if (done || stopping || switching) return;
+      switching = true;
+      const next = lang === 'ko' ? 'ja' : 'ko';
+      onLang && onLang(next, false);
+      const r = current;
+      let moved = false;
+      const go = () => {
+        if (moved || done) return;
+        moved = true; clearTimeout(wait);
+        commit();
+        if (r) { r.onresult = r.onend = r.onerror = null; try { r.abort(); } catch { } }
+        switching = false;
+        if (stopping) return finalize();
+        lang = next; heardAt = 0; waitFrom = Date.now(); waitMs = Math.max(silenceMs, 6000);
+        try { startOne(); } catch { finish(); }
+      };
+      const wait = setTimeout(go, 900);
+      if (!r) return go();
+      r.onend = go;
+      try { r.stop(); } catch { go(); }
+    }
     // 끝낼 때: 인식기를 멈추고, 멈춘 직후 도착하는 최종 결과를 잠깐(최대 0.8초) 기다렸다가 확정.
     // 확정 후 도착하는 결과는 무시 (예전엔 이게 채점 화면을 덮어써서 결과가 순식간에 사라졌음)
     let stopping = false, graceTimer = null;
@@ -306,12 +352,12 @@ export function listen({ lang = 'ja', onInterim, silenceMs = 2000, startTimeoutM
       if (session === me) session = null;
       if (current) { current.onresult = current.onend = current.onerror = null; try { current.abort(); } catch { } }
       current = null;
-      const all = [...segments, ...segFinals];
-      if (segInterim) all.push([segInterim]);
-      if (!all.length) return resolve({ alternatives: [] });
+      const all = collect();
+      if (!all.length) return resolve({ alternatives: [], langs: [] });
+      const langs = [...new Set(all.map(s => s.lang))];
       // 앞 구간은 1순위로 고정하고 마지막 구간의 후보만 바꿔 여러 후보를 만든다
-      const head = all.slice(0, -1).map(a => a[0]).join('');
-      resolve({ alternatives: all[all.length - 1].map(alt => head + alt) });
+      const last = all[all.length - 1];
+      resolve({ langs, alternatives: last.alts.map(alt => join([...all.slice(0, -1), { lang: last.lang, alts: [alt] }])) });
     }
 
     function startOne() {
@@ -322,6 +368,7 @@ export function listen({ lang = 'ja', onInterim, silenceMs = 2000, startTimeoutM
       r.maxAlternatives = 5;
       r.continuous = true;
       segFinals = []; segInterim = '';
+      r.onstart = () => { if (!done && current === r) onLang && onLang(lang, true); };
       r.onresult = e => {
         if (done) return;
         heardAt = Date.now();
@@ -346,12 +393,10 @@ export function listen({ lang = 'ja', onInterim, silenceMs = 2000, startTimeoutM
         if (done) return;
         if (current === r) current = null;
         if (stopping) return finalize();   // segFinals/segInterim은 finalize에서 합침
-        segments.push(...segFinals);
-        if (segInterim) segments.push([segInterim]);
-        segFinals = []; segInterim = '';
+        commit();
         // 아직 침묵 시간이 덜 지났으면 다시 듣기
         const now = Date.now();
-        const waiting = heardAt ? now - heardAt < silenceMs : now - startedAt < startTimeoutMs;
+        const waiting = heardAt ? now - heardAt < silenceMs : now - waitFrom < waitMs;
         if (waiting && now - startedAt < maxMs) { try { startOne(); } catch { finish(); } }
         else finish();
       };
@@ -359,14 +404,16 @@ export function listen({ lang = 'ja', onInterim, silenceMs = 2000, startTimeoutM
     }
 
     timer = setInterval(() => {
+      if (switching) return;
       const now = Date.now();
       if (heardAt && now - heardAt >= silenceMs) finish();
-      else if (!heardAt && now - startedAt >= startTimeoutMs) finish();
+      else if (!heardAt && now - waitFrom >= waitMs) finish();
       else if (now - startedAt >= maxMs) finish();
     }, 200);
     startOne();
   });
 }
+export function switchListening() { if (session) session.switchLang(); }
 export function stopListening() {
   if (session) session.stop();
   else if (current) { try { current.stop(); } catch { } current = null; }

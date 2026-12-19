@@ -7,14 +7,14 @@ import { scoreWithAlts, ALT_TEXTS } from './answers.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
 import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
-  speak, speakMixed, stopSpeaking, listen, stopListening, recognitionSupported, voicesFor,
+  speak, speakMixed, speakLong, stopSpeaking, listen, switchListening, stopListening, recognitionSupported, voicesFor,
 } from './speech.js';
 import { askInLesson, conversationSystem, conversationTurn, setUsageHook } from './tutor.js';
 
 // ---------- 저장소 ----------
 const KEY = 'nihongo-app-v1';
 const SETTINGS_VER = 3;
-const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, autoListen: true, silence: 2.0, callSilence: 3.0, ghToken: '', ver: SETTINGS_VER };
+const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, autoListen: true, silence: 2.0, callSilence: 3.0, webSearch: true, ghToken: '', ver: SETTINGS_VER };
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
@@ -41,10 +41,10 @@ const monthUsage = () => Object.entries(store.usage).filter(([k]) => k.startsWit
 setUsageHook((model, u, tag) => {
   const [pi, po] = PRICES[model] || PRICES['claude-opus-5-5'];
   const inTok = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
-  const cost = (inTok * pi + (u.output_tokens || 0) * po) / 1e6;
+  const cost = (inTok * pi + (u.output_tokens || 0) * po) / 1e6 + (u.server_tool_use?.web_search_requests || 0) * 0.01; // 웹 검색은 1번에 $0.01
   const m = store.usage[`${monthKey()}|${store.deviceId}`] ??= { calls: 0, input: 0, output: 0, cost: 0 };
   m.calls++; m.input += inTok; m.output += u.output_tokens || 0; m.cost += cost;
-  if (tag) { tag.cost += cost; tag.turns++; }
+  if (tag?.more) tag.more.cost += cost; else if (tag) { tag.cost += cost; tag.turns++; }
   save();
 });
 const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${usd * 1450 < 10 ? (usd * 1450).toFixed(1) : Math.round(usd * 1450).toLocaleString()}원)`;
@@ -129,6 +129,7 @@ const say = (text, lang = 'ja') => speak(lang === 'ja' ? toSpeech(text) : text, 
 const sayslow = text => speak(toSpeech(text), { rate: Math.max(0.5, S().rate - 0.15), voiceName: S().voiceJa });
 // 한국어 설명 속 일본어는 일본어 음성으로
 const sayMixed = text => speakMixed(text, { rate: S().rate, voiceName: S().voiceJa });
+const sayLong = text => speakLong(toSpeech(text), { rate: S().rate, voiceName: S().voiceJa });
 const hear = (opts = {}) => listen({ silenceMs: S().silence * 1000, ...opts });
 const applyFurigana = () => document.body.classList.toggle('no-furi', !S().furigana);
 applyFurigana();
@@ -1024,7 +1025,7 @@ const CALL_SEND = 20;   // AI에게 보내는 최근 메시지 수 (주고받기
 const CALL_LOG = 200;   // 대화 하나에 남기는 말풍선 수
 const callPending = new Map(); // 답을 기다리는 중인 대화: id → Promise (화면을 나갔다 와도 이어짐)
 let callScreenNo = 0;          // 화면을 옮기면 바뀜 → 이전 통화 화면은 더 이상 말하거나 듣지 않음
-const costNote = '<b>오차</b>: 달러 금액은 API가 알려준 실제 토큰 수 × 공식 단가라 거의 정확해요. 원화는 1달러 = 1,450원으로 고정 계산해서 환율만큼 차이가 나고, 세금·카드 수수료는 빠져 있어요. 정확한 청구액은 Console의 Usage에서 확인하세요.';
+const costNote = '<b>오차</b>: 달러 금액은 API가 알려준 실제 토큰 수 × 공식 단가(웹 검색은 1번에 $0.01 추가)라 거의 정확해요. 원화는 1달러 = 1,450원으로 고정 계산해서 환율만큼 차이가 나고, 세금·카드 수수료는 빠져 있어요. 정확한 청구액은 Console의 Usage에서 확인하세요.';
 
 function callScreen(id) {
   if (!S().apiKey) {
@@ -1037,7 +1038,7 @@ function callScreen(id) {
     const c = store.calls.find(x => x.id === id);
     return c ? callRoom(c) : go('call');
   }
-  const lastOf = c => { const x = [...c.log].reverse().find(y => y.t === 'ai' || y.t === 'me'); return x ? toSurface(x.jp || x.text || '') : ''; };
+  const lastOf = c => { const x = [...c.log].reverse().find(y => y.t === 'ai' || y.t === 'me'); return !x ? '' : x.jp ? toSurface(x.jp) : x.text.replace(/《/g, '[').replace(/》/g, ']'); };
   render(`<h1>📞 전화 회화</h1>
     ${store.calls.length ? `<h2>이어서 하기</h2><div class="calls">${store.calls.map(c => `<div class="call-item">
         <button class="call-open" data-id="${c.id}"><b>${escapeHTML(c.topic)}</b>
@@ -1045,7 +1046,7 @@ function callScreen(id) {
           <small class="last">${escapeHTML(lastOf(c))}</small></button>
         <button class="btn icon call-del" data-id="${c.id}" title="이 대화 지우기">🗑</button></div>`).join('')}</div>
       <p class="muted small">최근 대화 ${CALL_KEEP}개까지 이 기기에 저장돼요. 저장만으로는 비용이 들지 않아요. <button class="btn ghost tiny" id="delAll">모두 지우기</button></p>` : ''}
-    <h2>새 대화</h2><p class="muted">주제를 고르면 ゆき가 먼저 말을 걸어요.</p>
+    <h2>새 대화</h2><p class="muted">주제는 ゆき의 첫 질문만 정해요. 그다음부터는 하고 싶은 이야기를 하면 돼요. 궁금한 걸 물으면 쉬운 일본어로 답해 줘요.</p>
     <div class="topics">${TOPICS.map(t => `<button class="btn topic">${t}</button>`).join('')}</div>
     <div class="card small cost-card"><b>💰 이번 달 AI 비용</b> ${won(monthUsage().cost)}<div class="muted tinytext">${costNote}</div></div>`);
   $$('.topic').forEach(b => b.onclick = () => {
@@ -1063,7 +1064,7 @@ function callScreen(id) {
 function callRoom(conv) {
   const learned = ALL.filter(l => store.progress[l.id]?.done);
   const patterns = (learned.length ? learned : ALL.slice(0, 4)).map(l => `${l.pattern} (${l.title})`);
-  const system = conversationSystem({ topic: conv.topic, patterns, casual: learned.some(l => l.level >= 3) });
+  const system = conversationSystem({ topic: conv.topic, patterns, casual: learned.some(l => l.level >= 3), search: S().webSearch });
   let busy = false;
   let ended = false;
 
@@ -1073,31 +1074,33 @@ function callRoom(conv) {
     <div id="log" class="log"></div>
     <div id="live" class="live muted"></div>
     <div class="call-bar">
-      <button class="btn round ko" id="cKo">🇰🇷</button>
-      <button class="btn round mic-big" id="cMic">🎤</button>
-      <button class="btn round hang" id="cEnd">📵</button>
+      <div class="cbtn"><button class="btn round ko" id="cKo">🇰🇷</button><small id="cKoCap">한국어</small></div>
+      <div class="cbtn"><button class="btn round mic-big" id="cMic">🎤</button><small id="cMicCap">말하기</small></div>
+      <div class="cbtn"><button class="btn round hang" id="cEnd">📵</button><small>끊기</small></div>
     </div>`);
   const myNo = callScreenNo;                       // render()가 바꿔 둔 번호
   const alive = () => myNo === callScreenNo && !ended;
   const log = $('#log'), live = $('#live'), costEl = $('#callCost');
   const setLive = t => { live.textContent = t; };
+  const showEnd = () => live.scrollIntoView({ behavior: 'smooth', block: 'end' }); // 받아쓰는 글자가 버튼 위에 보이게
   const drawCost = () => { costEl.textContent = `이번 대화 ${won(conv.cost)}`; };
   drawCost();
   $('#auto').onchange = e => { S().autoListen = e.target.checked; save(); };
 
+  const koPart = html => html.replace(/《([^》]*)》/g, '<b class="ko-part">[$1]</b>'); // 도중에 한국어로 말한 부분
   // 말풍선 데이터 → 화면
   function draw(x, scroll = true) {
     const d = document.createElement('div');
     d.className = 'bubble ' + ({ 'ko-ans': 'ai ko-ans', 'me-ko': 'me ko' }[x.t] || x.t);
-    if (x.t === 'ai' || x.t === 'suggest') d.innerHTML = `<div class="jp">${toRubyHTML(x.jp)}</div>${x.ko ? `<div class="ko">${escapeHTML(x.ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>`;
-    else if (x.t === 'fix') d.innerHTML = `<div>✍️ <s>${escapeHTML(toSurface(x.wrong))}</s> → <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div><div class="small">${toRubyHTML(x.text)}</div>`;
+    if (x.t === 'ai' || x.t === 'suggest') d.innerHTML = `<div class="jp">${toRubyHTML(x.jp)}</div>${x.ko ? `<div class="ko">${escapeHTML(x.ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>${x.hard ? '<div class="small muted">💡 전화 회화에서 다루기엔 어려운 주제예요. 더 쉬운 질문으로 바꿔 보세요.</div>' : ''}${x.src?.length ? `<div class="src-list small muted">🔎 찾아본 자료: ${x.src.map(s => `<a href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(s.title)}</a>`).join(' · ')}</div>` : ''}`;
+    else if (x.t === 'fix') d.innerHTML = `<div>✍️ ${x.mix ? '<span class="small">전부 일본어로:</span>' : `<s>${escapeHTML(toSurface(x.wrong))}</s> →`} <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div><div class="small">${toRubyHTML(x.text)}</div>`;
     else if (x.t === 'ko-ans') d.innerHTML = `💬 ${toRubyHTML(x.text)} <button class="btn icon tiny">🔊</button>`;
     else if (x.t === 'sys') d.innerHTML = x.html;
-    else d.innerHTML = escapeHTML(x.text) + (x.grade ? `<div class="small grade ${x.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[x.grade]} ${x.pct}%</div>` : '');
+    else d.innerHTML = koPart(escapeHTML(x.text)) + (x.grade ? `<div class="small grade ${x.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[x.grade]} ${x.pct}%</div>` : '');
     const b = d.querySelector('button');
-    if (b) b.onclick = () => { stopListening(); x.t === 'ko-ans' ? sayMixed(x.text) : say(x.jp); };
+    if (b) b.onclick = () => { stopListening(); x.t === 'ko-ans' ? sayMixed(x.text) : sayLong(x.jp); };
     log.appendChild(d);
-    if (scroll) d.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (scroll) showEnd();
   }
   const sys = html => draw({ t: 'sys', html });
   // 저장하면서 그리기 (화면을 나간 뒤 도착한 답도 저장은 됨)
@@ -1109,14 +1112,15 @@ function callRoom(conv) {
 
   async function send(content) {
     busy = true; setLive('ゆき가 생각 중…');
+    const slow = setTimeout(() => { if (alive() && busy) setLive('ゆき가 생각 중… (찾아보고 답할 때는 조금 더 걸려요)'); }, 5000);
     const user = { role: 'user', content };
     const resetNo = conv.resetNo || 0;
     const job = (async () => {
-      const { raw, data } = await conversationTurn({ apiKey: S().apiKey, model: S().model, system, history: [...conv.history.slice(-CALL_SEND), user], tag: conv });
+      const { raw, data, sources } = await conversationTurn({ apiKey: S().apiKey, model: S().model, system, history: [...conv.history.slice(-CALL_SEND), user], tag: conv, search: S().webSearch });
       if ((conv.resetNo || 0) !== resetNo) return null;   // 기다리는 사이에 초기화됨
       conv.history.push(user, { role: 'assistant', content: raw });
       conv.history = conv.history.slice(-CALL_SEND);
-      return record(data);
+      return record(data, { mix: content.startsWith('[mix]'), src: sources });
     })();
     callPending.set(conv.id, job);
     try {
@@ -1125,7 +1129,7 @@ function callRoom(conv) {
       if (alive()) { drawCost(); if (next) await perform(next); }
     } catch (e) {
       if (alive()) { sys(`⚠️ ${escapeHTML(e.message)}`); setLive(conv.history.length ? '🎤를 눌러 다시 말해 주세요' : ''); if (!conv.history.length) retryStart(); }
-    } finally { busy = false; if (callPending.get(conv.id) === job) callPending.delete(conv.id); }
+    } finally { clearTimeout(slow); busy = false; if (callPending.get(conv.id) === job) callPending.delete(conv.id); }
   }
   function retryStart() {
     sys('<button class="btn" id="cStart">다시 걸기</button>');
@@ -1133,7 +1137,7 @@ function callRoom(conv) {
   }
 
   // AI 답을 말풍선으로 저장하고, 소리 내어 읽을 것만 돌려줌. 교정(fix)은 글로만 보여주고 읽지 않음
-  function record(d) {
+  function record(d, { mix = false, src = [] } = {}) {
     conv.mode = 'normal'; conv.target = '';
     const speakList = [];
     if (d.ko_intent === 'translate' && d.suggest_ja) {
@@ -1142,8 +1146,8 @@ function callRoom(conv) {
       return { say: [() => say(d.suggest_ja)], live: '👆 따라 말해 보세요' };
     }
     if (d.ko_intent === 'question' && d.ko_answer) { add({ t: 'ko-ans', text: d.ko_answer }); speakList.push(() => sayMixed(d.ko_answer)); }
-    if (d.reply_ja) { add({ t: 'ai', jp: d.reply_ja, ko: d.reply_ko || '' }); speakList.push(() => say(d.reply_ja)); }
-    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, text: d.correction.explain_ko || '' });
+    if (d.reply_ja) { add({ t: 'ai', jp: d.reply_ja, ko: d.reply_ko || '', ...(src.length ? { src } : {}), ...(d.too_hard ? { hard: true } : {}) }); speakList.push(() => sayLong(d.reply_ja)); }
+    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, text: d.correction.explain_ko || '', ...(mix ? { mix: true } : {}) });
     save();
     return { say: speakList, live: '🎤를 눌러 대답하세요' };
   }
@@ -1153,20 +1157,34 @@ function callRoom(conv) {
     if (alive() && S().autoListen && !document.querySelector('.call-bar .listening')) userTurn('ja');
   }
 
+  // 듣는 중 버튼 모양: 🎤는 "다 말했어요", 왼쪽 버튼은 지금과 다른 언어로 바꾸기
+  function micUI(state) { // null(쉬는 중) | 'ja' | 'ko'
+    const ko = $('#cKo'), mic = $('#cMic'); if (!ko || !mic) return;
+    mic.classList.toggle('listening', !!state); mic.classList.toggle('ko-on', state === 'ko');
+    ko.textContent = state === 'ko' ? '🇯🇵' : '🇰🇷'; ko.classList.toggle('switchable', !!state);
+    $('#cKoCap').textContent = state === 'ja' ? '한국어로' : state === 'ko' ? '일본어로' : '한국어';
+    $('#cMicCap').textContent = state ? '다 말했어요' : '말하기';
+  }
   async function userTurn(lang) {
-    if (busy || !alive()) return;
-    const btn = lang === 'ko' ? $('#cKo') : $('#cMic');
-    if (!btn) return;
-    btn.classList.add('listening');
-    setLive(lang === 'ko' ? '● 한국어로 듣는 중…' : '● 듣는 중…');
-    let alts = [];
-    try { ({ alternatives: alts } = await hear({ lang, silenceMs: S().callSilence * 1000, startTimeoutMs: 12000, maxMs: 90000, onInterim: t => { if (alive()) setLive('● ' + t); } })); }
-    catch (e) { if (alive()) sys(`⚠️ ${escapeHTML(e.message)}`); }
-    finally { btn.classList.remove('listening'); }
+    if (busy || !alive() || !$('#cMic') || $('#cMic').classList.contains('listening')) return;
+    let now = lang, soFar = '';
+    const name = { ja: '일본어', ko: '한국어' };
+    const showLive = ready => { if (alive()) setLive(`${ready ? '●' : '⏳'} ${name[now]}${ready ? '로 듣는 중' : '로 바꾸는 중'}… ${soFar.replace(/《/g, '[').replace(/》/g, ']')}`); };
+    micUI(now); showLive(true); showEnd();
+    let alts = [], langs = [];
+    try {
+      ({ alternatives: alts, langs } = await hear({
+        lang, silenceMs: S().callSilence * 1000, startTimeoutMs: 12000, maxMs: 90000,
+        onInterim: t => { soFar = t; showLive(true); showEnd(); },
+        onLang: (l, ready) => { if (!alive()) return; now = l; micUI(l); showLive(ready); },
+      }));
+    } catch (e) { if (alive()) sys(`⚠️ ${escapeHTML(e.message)}`); }
+    finally { if (myNo === callScreenNo) micUI(null); }
     if (!alive() || busy) return;
     if (!alts.length) { setLive('잘 못 들었어요. 🎤를 눌러 다시 말해 주세요.'); return; }
     const heard = alts[0];
-    if (lang === 'ko') { add({ t: 'me-ko', text: heard }); return send(`[ko] ${heard}`); }
+    if (langs.length > 1) { add({ t: 'me', text: heard }); return send(`[mix] ${heard}`); }
+    if (langs[0] === 'ko') { add({ t: 'me-ko', text: heard }); return send(`[ko] ${heard}`); }
     if (conv.mode === 'repeat-suggest' && conv.target) {
       const r = scoreAttempt(conv.target, alts, S().threshold);
       add({ t: 'me', text: heard, grade: r.grade, pct: Math.round(r.score * 100) });
@@ -1174,8 +1192,9 @@ function callRoom(conv) {
     send(`[ja] ${heard}`);
   }
 
-  $('#cMic').onclick = () => { if ($('#cMic').classList.contains('listening')) return stopListening(); userTurn('ja'); };
-  $('#cKo').onclick = () => { if ($('#cKo').classList.contains('listening')) return stopListening(); stopListening(); setTimeout(() => userTurn('ko'), 150); };
+  const listening = () => $('#cMic').classList.contains('listening');
+  $('#cMic').onclick = () => { if (listening()) return stopListening(); userTurn('ja'); };
+  $('#cKo').onclick = () => { if (listening()) return switchListening(); userTurn('ko'); };
   $('#cReset').onclick = () => {
     if (!confirm('이 대화를 지우고 같은 주제로 처음부터 다시 할까요?')) return;
     conv.resetNo = (conv.resetNo || 0) + 1;
@@ -1215,8 +1234,8 @@ function saveSettings() {
   if (tokenChanged && store.settings.ghToken) syncNow();
 }
 function settingsScreen() {
-  const { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, ghToken = '' } = S();
-  const s = settingsDraft = { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, ghToken };
+  const { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, webSearch, ghToken = '' } = S();
+  const s = settingsDraft = { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, webSearch, ghToken };
   const jaVoices = voicesFor('ja');
   render(`<h1>⚙️ 설정</h1>
     <div class="card">
@@ -1235,6 +1254,8 @@ function settingsScreen() {
         <option value="claude-sonnet-5-5">Sonnet 5.5 · 균형 · 10분 통화 약 230원</option>
         <option value="claude-haiku-5-5">Haiku 5.5 · 가장 빠름 · 10분 통화 약 10원</option>
       </select></label>
+      <label class="inline"><input type="checkbox" id="webS" ${s.webSearch ? 'checked' : ''}> 전화 회화에서 궁금한 것을 물으면 웹 검색하기</label>
+      <p class="muted small">필요할 때만 AI가 검색해요. 검색 1번에 약 15원과 찾은 글을 읽는 비용이 더 들어요.</p>
       <p class="small"><b>💰 이번 달 비용</b> ${(m => m.calls ? `${won(m.cost)}<br><span class="muted">${m.calls}회 · 입력 ${m.input.toLocaleString()} / 출력 ${m.output.toLocaleString()} 토큰</span>` : '아직 없음')(monthUsage())}</p>
       <p class="muted tinytext">${costNote} 동기화를 켜면 기기별 사용량을 더해서 보여줘요.</p>
     </div>
@@ -1278,6 +1299,7 @@ function settingsScreen() {
   $('#model').value = s.model;
   $('#apiKey').oninput = e => { s.apiKey = e.target.value.trim(); changed(); };
   $('#model').onchange = e => { s.model = e.target.value; changed(); };
+  $('#webS').onchange = e => { s.webSearch = e.target.checked; changed(); };
   $('#furi').onchange = e => { s.furigana = e.target.checked; changed(); };
   $('#rate').oninput = e => { s.rate = Number(e.target.value); $('#rateV').textContent = s.rate; changed(); };
   $('#voice').onchange = e => { s.voiceJa = e.target.value; changed(); };

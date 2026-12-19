@@ -228,3 +228,11 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .cost-card { margin-top: 18px; }
 .save-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); margin-top: 12px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; box-shadow: 0 -4px 14px rgba(0,0,0,.08); }
 .save-bar .btn { min-width: 96px; } .save-bar .btn:disabled { opacity: .45; }
+
+/* 10차: 통화 중 언어 바꾸기, 찾아본 자료 */
+.cbtn { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 84px; } .cbtn small { font-size: .75rem; color: var(--muted); white-space: nowrap; }
+.call-bar { gap: 10px; align-items: flex-end; } .live { margin-bottom: 130px; scroll-margin-bottom: 130px; }
+.btn.round.switchable { border: 2px solid var(--primary); }
+.btn.round.mic-big.listening.ko-on { background: #2f6fd0 !important; border-color: #2f6fd0 !important; }
+.ko-part { color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.src-list { margin-top: 6px; line-height: 1.5; } .src-list a { color: inherit; }
