@@ -242,3 +242,14 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .call-tools .btn { font-size: .88rem; padding: 7px 14px; border-radius: 999px; }
 .btn.round.mic-big.listening.paused { animation: none; opacity: .55; }
 .live { margin-bottom: 180px; scroll-margin-bottom: 180px; }
+
+/* 12차: 핵심 구문 굵게, 활용 규칙 표, 채점 후 설명 */
+.sentence .jp .core { font-weight: 800; }
+.rule { padding: 10px 0; border-top: 1px solid var(--line); } .card.rules h3 + .rule { border-top: 0; }
+.rule-h { font-weight: 700; margin-bottom: 2px; }
+.rule table { width: 100%; border-collapse: collapse; } .rule td { padding: 3px 10px 3px 0; font-size: .95rem; line-height: 1.7; vertical-align: baseline; }
+.rule td:first-child:not([colspan]) { width: 34%; } .rule td.to { width: 1%; white-space: nowrap; } .rule td.ex { color: var(--muted); padding-right: 0; word-break: keep-all; }
+.why { margin: 10px 0; font-size: 1.1rem; line-height: 1.6; } .why p { margin: 2px 0; } .why p + p { font-size: 1rem; color: var(--muted); }
+.conj { width: 100%; border-collapse: collapse; } .conj tr { border-top: 1px solid var(--line); }
+.conj th { text-align: left; font-size: .95rem; font-weight: 600; color: var(--muted); padding: 8px 10px 8px 0; white-space: nowrap; }
+.conj .form { font-size: 1.3rem; line-height: 1.9; font-weight: 600; padding: 4px 8px 4px 0; } .conj .how { font-size: .95rem; color: var(--muted); text-align: right; white-space: nowrap; }

@@ -8,6 +8,8 @@
 - `CURRICULUM.md` – 레벨 1~6 구조, 레벨 1 수업 목록, 발음 평가 전략
 - `app/lessons-l1.js` – 레벨 1 수업 15과 데이터 (`漢字[よみ]` 표기 → 후리가나 자동)
 - `app/lessons-l2.js`, `app/lessons-l3.js` – 레벨 2 (10과), 레벨 3 (14과) 수업 데이터
+- `app/core.js` – 예문에서 굵게 보여줄 핵심 구문 위치
+- `app/forms.js` – 활용 연습 데이터와 규칙 표
 - `app/speech.js` – 읽어주기(TTS), 음성인식(ja-JP 고정 / ko-KR 버튼), 발음 비교
 - `app/tutor.js` – AI 튜터(Claude): 한국어 질문, 문장 첨삭, 전화 회화
 - `app/app.js` – 화면 (홈·수업·복습·전화 회화·설정)

@@ -3,6 +3,7 @@ import { LEVEL2 } from './lessons-l2.js';
 import { LEVEL3 } from './lessons-l3.js';
 import { EXTRA } from './lessons-extra.js';
 import { FORMS, GROUP_VERBS } from './forms.js';
+import { coreHTML } from './core.js';
 import { scoreWithAlts, ALT_TEXTS } from './answers.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
 import {
@@ -305,7 +306,7 @@ function sentenceCard(jp, ko, { hideJp = false, idx = '', hint = null, koMode = 
   return `<div class="card sentence ${sp ? 'line' : ''}" data-jp="${escapeHTML(jp)}" data-ko="${escapeHTML(ko)}" data-sp="${sp}" data-ctx="${escapeHTML(ctx)}" data-kind="${kind}">
     ${idx !== '' ? `<span class="idx">${idx}</span>` : ''}
     ${ctx ? `<div class="ctx muted small">${escapeHTML(ctx)}</div>` : ''}
-    <div class="jp-row">${sp ? `<span class="sp sp-${sp}">${sp}</span>` : ''}<div class="jp ${hideJp ? 'hidden-jp' : ''}">${toRubyHTML(jp)}</div></div>
+    <div class="jp-row">${sp ? `<span class="sp sp-${sp}">${sp}</span>` : ''}<div class="jp ${hideJp ? 'hidden-jp' : ''}">${(kind === 'ex' && coreHTML(jp, { toSurface, toRubyHTML })) || toRubyHTML(jp)}</div></div>
     <div class="ko">${koPh ? `<span class="ko-ph">${koPh}</span><span class="ko-txt" hidden>${koRuby ? toRubyHTML(ko) : escapeHTML(ko)}</span>` : koRuby ? `<span class="cue">${toRubyHTML(ko)}</span>` : escapeHTML(ko)}</div>
     ${hint ? `<div class="chips hint-chips" hidden>${hint.map(([w, m]) => `<button class="chip" data-say="${escapeHTML(toReading(w))}">${toRubyHTML(w)} <small>${escapeHTML(m)}</small></button>`).join('')}</div>` : ''}
     <div class="row">
@@ -807,6 +808,10 @@ function runQuiz(mode) {
 }
 
 // ---------- 활용 연습 (て형·ない형·ます형·숫자) ----------
+// 규칙 상자: [제목, [[조건, 결과, 예], …]] → 제목 아래에 규칙을 한 줄씩. 결과가 없으면 설명 한 줄
+const rulesHTML = rules => rules.map(([h, rows]) => `<div class="rule"><div class="rule-h">${escapeHTML(h)}</div><table>${rows.map(([a, b, ex]) => b
+  ? `<tr><td>${toRubyHTML(a)}</td><td class="to">→ <b>${toRubyHTML(b)}</b></td><td class="ex">${toRubyHTML(ex || '')}</td></tr>`
+  : `<tr><td colspan="3">${toRubyHTML(a)}</td></tr>`).join('')}</table></div>`).join('');
 // 동사 그룹 구분 퀴즈 (3지선다): 활용 연습의 "그룹 구분" 탭
 function groupQuiz(f) {
   const qs = shuffle(GROUP_VERBS).slice(0, 10);
@@ -826,7 +831,7 @@ function groupQuiz(f) {
     const v = qs[i];
     render(`${head}
       <div class="card rules"><h3>${f.title} <span class="muted small">${f.sub}</span></h3>
-        ${f.rules.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${escapeHTML(t)}</p>`).join('')}</div>
+        ${rulesHTML(f.rules)}</div>
       <div class="muted small">${i + 1} / ${qs.length} · 정답 ${score}</div>
       <div class="card">
         <div class="quiz-q"><b>${toRubyHTML(v.d)}</b><small>${escapeHTML(v.ko)}</small></div>
@@ -844,8 +849,8 @@ function groupQuiz(f) {
       if (ok) score++; else { b.classList.add('wrong'); missed.push(v); }
       $$('.quiz-opts .btn').forEach(x => { if (Number(x.dataset.g) === v.grp) x.classList.add('right'); });
       $('#qEx').innerHTML = `<div class="grade ${ok ? 'ok' : 'ng'}">${ok ? '✅ 정답!' : '🔴 오답'} · ${v.grp}그룹</div>
-        <div class="heard">${escapeHTML(v.why)}</div>
-        ${v.te ? `<div class="small muted">て형 ${toRubyHTML(v.te)} · ない형 ${toRubyHTML(v.nai)} · ます형 ${toRubyHTML(v.masu)}</div>` : ''}`;
+        <div class="why">${v.why.map(w => `<p>${escapeHTML(w)}</p>`).join('')}</div>
+        <table class="conj">${v.conj.map(([name, form, how]) => `<tr><th>${name}</th><td class="form">${toRubyHTML(form)}</td><td class="how">${how}</td></tr>`).join('')}</table>`;
       say(v.d);
       $('#qNext').hidden = false;
     });
@@ -867,7 +872,7 @@ function formsScreen(fid) {
   render(`<h1>🔁 활용 연습</h1>
     <div class="stepper">${FORMS.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-f="${x.id}">${x.title}</button>`).join('')}</div>
     <div class="card rules"><h3>${f.head || f.title + ' 만들기'} <span class="muted small">${f.sub}</span></h3>
-      ${f.rules.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${escapeHTML(t)}</p>`).join('')}</div>
+      ${rulesHTML(f.rules)}</div>
     <p class="guide">회색 줄의 원래 형태를 보고 바꿔서 말해 보세요. 오른쪽 위는 그 단어에 쓰는 규칙이에요. 모르면 "정답 보기", 틀리면 정답을 들려줘요.</p>
     ${shown.map(x => sentenceCard(x.jp, `${x.cue} — ${x.ko}`, { hideJp: true, idx: x.g, kind: 'form', noStar: true, koRuby: true })).join('')}
     <button class="btn wide" id="moreForms">🔄 다른 ${FORM_PAGE}개 (${page + 1}/${pages}세트)</button>`);
