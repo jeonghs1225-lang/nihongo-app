@@ -273,6 +273,7 @@ let current = null;
 // 말 중간에 쉬어도 끝내지 않음: silenceMs 동안 새 소리가 없을 때만 종료.
 // 브라우저가 중간에 인식을 끊으면(안드로이드에서 흔함) 자동으로 다시 켜서 이어 붙임.
 // 말하는 도중 switchListening()으로 일본어↔한국어 인식을 바꿀 수 있음 (앞에서 말한 내용은 그대로 이어 붙음)
+// pauseListening()/resumeListening()으로 잠깐 멈췄다 이어 말하고, clearListening()으로 지금까지 한 말을 지우고 다시 말할 수 있음
 // onInterim(text): 중간 결과 표시용, 바꿔 말한 한국어는 《수학》처럼 표시. onLang(lang, ready): 인식 언어가 바뀔 때
 // 반환: { alternatives: string[], langs: 실제로 말한 언어들 } (빈 배열이면 못 알아들음)
 let session = null;
@@ -286,12 +287,14 @@ export function listen({ lang = 'ja', onInterim, onLang, silenceMs = 2000, start
     let segInterim = '';        // 현재 구간의 중간 결과
     let segFinals = [];         // 현재 인식기 세션에서 확정된 구간들
     let heardAt = 0;            // 마지막으로 소리를 들은 시각
-    const startedAt = Date.now();
+    let startedAt = Date.now();
     let waitFrom = startedAt, waitMs = startTimeoutMs; // 아직 소리가 없을 때 언제부터 얼마나 기다릴지
-    let switching = false;
+    let switching = false;      // 인식기를 잠시 세우는 중 (언어 바꾸기·지우기·멈추기)
+    let dropping = false;       // 지금까지 한 말을 버리는 중
+    let pausedAt = 0;           // 멈춘 시각 (0이면 듣는 중)
     let done = false;
     let timer = null;
-    const me = { stop: () => finish(), switchLang };
+    const me = { stop: () => finish(), switchLang, clear, pause, resume };
     session = me;
 
     const collect = () => [...segments, ...segFinals.map(alts => ({ lang, alts })), ...(segInterim ? [{ lang, alts: [segInterim] }] : [])].filter(s => s.alts[0].trim());
@@ -312,28 +315,51 @@ export function listen({ lang = 'ja', onInterim, onLang, silenceMs = 2000, start
       segments.push(...collect().slice(segments.length));
       segFinals = []; segInterim = '';
     }
-    // 인식 언어 바꾸기: 지금 인식기를 멈춰 마지막 말을 확정한 뒤, 다른 언어로 바로 다시 켬
-    function switchLang() {
-      if (done || stopping || switching) return;
+    function drop() { if (dropping) { segments.length = 0; segFinals = []; segInterim = ''; dropping = false; } }
+    // 지금 인식기를 멈춰 마지막 말을 확정한 뒤 then 실행. 받아들일 수 없는 때면 false
+    function halt(then) {
+      if (done || stopping || switching) return false;
       switching = true;
-      const next = lang === 'ko' ? 'ja' : 'ko';
-      onLang && onLang(next, false);
       const r = current;
       let moved = false;
       const go = () => {
         if (moved || done) return;
         moved = true; clearTimeout(wait);
-        commit();
-        if (r) { r.onresult = r.onend = r.onerror = null; try { r.abort(); } catch { } }
-        switching = false;
+        commit(); drop();
+        if (r) { r.onstart = r.onresult = r.onend = r.onerror = null; try { r.abort(); } catch { } }
+        current = null; switching = false;
         if (stopping) return finalize();
-        lang = next; heardAt = 0; waitFrom = Date.now(); waitMs = Math.max(silenceMs, 6000);
-        try { startOne(); } catch { finish(); }
+        then();
       };
       const wait = setTimeout(go, 900);
-      if (!r) return go();
+      if (!r) { go(); return true; }
       r.onend = go;
       try { r.stop(); } catch { go(); }
+      return true;
+    }
+    function restart(wait) {
+      if (pausedAt) { startedAt += Date.now() - pausedAt; pausedAt = 0; } // 멈춰 있던 시간은 최대 시간에서 뺌
+      heardAt = 0; waitFrom = Date.now(); waitMs = wait;
+      try { startOne(); } catch { finish(); }
+    }
+    // 인식 언어 바꾸기: 바로 다른 언어로 다시 켬 (멈춰 있었으면 이어서 듣기 시작)
+    function switchLang() {
+      const next = lang === 'ko' ? 'ja' : 'ko';
+      const ok = halt(() => { lang = next; restart(Math.max(silenceMs, 6000)); });
+      if (ok) onLang && onLang(next, false);
+      return ok;
+    }
+    function clear() {
+      const ok = halt(() => restart(startTimeoutMs));
+      if (ok) dropping = switching;            // 인식기가 이미 꺼져 있었으면 halt가 벌써 끝남 → 아래에서 바로 지움
+      if (ok && !dropping) { segments.length = 0; }
+      return ok;
+    }
+    function pause() { return !pausedAt && halt(() => { pausedAt = Date.now(); onInterim && onInterim(text()); }); }
+    function resume() {
+      if (!pausedAt || done || stopping || switching) return false;
+      restart(startTimeoutMs);
+      return true;
     }
     // 끝낼 때: 인식기를 멈추고, 멈춘 직후 도착하는 최종 결과를 잠깐(최대 0.8초) 기다렸다가 확정.
     // 확정 후 도착하는 결과는 무시 (예전엔 이게 채점 화면을 덮어써서 결과가 순식간에 사라졌음)
@@ -348,6 +374,7 @@ export function listen({ lang = 'ja', onInterim, onLang, silenceMs = 2000, start
     }
     function finalize() {
       if (done) return;
+      drop();
       done = true; clearTimeout(graceTimer);
       if (session === me) session = null;
       if (current) { current.onresult = current.onend = current.onerror = null; try { current.abort(); } catch { } }
@@ -379,7 +406,7 @@ export function listen({ lang = 'ja', onInterim, onLang, silenceMs = 2000, start
         }
         segFinals = finals;
         segInterim = interims.join('');
-        if (!stopping) onInterim && onInterim(text());
+        if (!stopping && !dropping) onInterim && onInterim(text());
       };
       r.onerror = e => {
         if (done) return;
@@ -404,7 +431,7 @@ export function listen({ lang = 'ja', onInterim, onLang, silenceMs = 2000, start
     }
 
     timer = setInterval(() => {
-      if (switching) return;
+      if (switching || pausedAt) return;
       const now = Date.now();
       if (heardAt && now - heardAt >= silenceMs) finish();
       else if (!heardAt && now - waitFrom >= waitMs) finish();
@@ -413,7 +440,10 @@ export function listen({ lang = 'ja', onInterim, onLang, silenceMs = 2000, start
     startOne();
   });
 }
-export function switchListening() { if (session) session.switchLang(); }
+export const switchListening = () => !!session && session.switchLang();
+export const clearListening = () => !!session && session.clear();
+export const pauseListening = () => !!session && session.pause();
+export const resumeListening = () => !!session && session.resume();
 export function stopListening() {
   if (session) session.stop();
   else if (current) { try { current.stop(); } catch { } current = null; }

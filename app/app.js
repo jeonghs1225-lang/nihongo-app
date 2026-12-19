@@ -7,14 +7,14 @@ import { scoreWithAlts, ALT_TEXTS } from './answers.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
 import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
-  speak, speakMixed, speakLong, stopSpeaking, listen, switchListening, stopListening, recognitionSupported, voicesFor,
+  speak, speakMixed, speakLong, stopSpeaking, listen, switchListening, clearListening, pauseListening, resumeListening, stopListening, recognitionSupported, voicesFor,
 } from './speech.js';
 import { askInLesson, conversationSystem, conversationTurn, setUsageHook } from './tutor.js';
 
 // ---------- 저장소 ----------
 const KEY = 'nihongo-app-v1';
 const SETTINGS_VER = 3;
-const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, autoListen: true, silence: 2.0, callSilence: 3.0, webSearch: true, ghToken: '', ver: SETTINGS_VER };
+const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, silence: 2.0, callSilence: 3.0, webSearch: true, ghToken: '', ver: SETTINGS_VER };
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
@@ -1068,12 +1068,12 @@ function callRoom(conv) {
   let busy = false;
   let ended = false;
 
-  render(`<div class="call-head"><div><b>ゆき</b> <span class="muted small">· ${escapeHTML(conv.topic)}</span></div>
-      <label class="small"><input type="checkbox" id="auto" ${S().autoListen ? 'checked' : ''}> 자동 듣기</label></div>
+  render(`<div class="call-head"><div><b>ゆき</b> <span class="muted small">· ${escapeHTML(conv.topic)}</span></div></div>
     <div class="call-sub"><span class="muted small" id="callCost"></span><button class="btn ghost tiny" id="cReset">🔄 대화 초기화</button></div>
     <div id="log" class="log"></div>
     <div id="live" class="live muted"></div>
     <div class="call-bar">
+      <div class="call-tools" id="cTools" hidden><button class="btn" id="cClear">🗑 지우고 다시</button><button class="btn" id="cPause">⏸ 잠깐 멈춤</button></div>
       <div class="cbtn"><button class="btn round ko" id="cKo">🇰🇷</button><small id="cKoCap">한국어</small></div>
       <div class="cbtn"><button class="btn round mic-big" id="cMic">🎤</button><small id="cMicCap">말하기</small></div>
       <div class="cbtn"><button class="btn round hang" id="cEnd">📵</button><small>끊기</small></div>
@@ -1082,10 +1082,11 @@ function callRoom(conv) {
   const alive = () => myNo === callScreenNo && !ended;
   const log = $('#log'), live = $('#live'), costEl = $('#callCost');
   const setLive = t => { live.textContent = t; };
+  const listening = () => !!$('#cMic')?.classList.contains('listening');
+  let pauseTurn = () => false;                    // 말하는 중에 userTurn이 채움
   const showEnd = () => live.scrollIntoView({ behavior: 'smooth', block: 'end' }); // 받아쓰는 글자가 버튼 위에 보이게
   const drawCost = () => { costEl.textContent = `이번 대화 ${won(conv.cost)}`; };
   drawCost();
-  $('#auto').onchange = e => { S().autoListen = e.target.checked; save(); };
 
   const koPart = html => html.replace(/《([^》]*)》/g, '<b class="ko-part">[$1]</b>'); // 도중에 한국어로 말한 부분
   // 말풍선 데이터 → 화면
@@ -1098,7 +1099,7 @@ function callRoom(conv) {
     else if (x.t === 'sys') d.innerHTML = x.html;
     else d.innerHTML = koPart(escapeHTML(x.text)) + (x.grade ? `<div class="small grade ${x.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[x.grade]} ${x.pct}%</div>` : '');
     const b = d.querySelector('button');
-    if (b) b.onclick = () => { stopListening(); x.t === 'ko-ans' ? sayMixed(x.text) : sayLong(x.jp); };
+    if (b) b.onclick = () => { if (listening() && !paused && !pauseTurn()) return; x.t === 'ko-ans' ? sayMixed(x.text) : sayLong(x.jp); };
     log.appendChild(d);
     if (scroll) showEnd();
   }
@@ -1153,30 +1154,49 @@ function callRoom(conv) {
   }
   async function perform({ say: list, live: msg }) {
     setLive(msg);
-    for (const f of list) { if (!alive()) return; await f(); }
-    if (alive() && S().autoListen && !document.querySelector('.call-bar .listening')) userTurn('ja');
+    for (const f of list) { if (!alive() || listening()) return; await f(); } // 다 읽은 뒤에는 🎤를 누를 때까지 기다림
   }
 
   // 듣는 중 버튼 모양: 🎤는 "다 말했어요", 왼쪽 버튼은 지금과 다른 언어로 바꾸기
+  let paused = false;
   function micUI(state) { // null(쉬는 중) | 'ja' | 'ko'
     const ko = $('#cKo'), mic = $('#cMic'); if (!ko || !mic) return;
     mic.classList.toggle('listening', !!state); mic.classList.toggle('ko-on', state === 'ko');
+    if (!state) paused = false;
+    mic.classList.toggle('paused', paused);
+    $('#cTools').hidden = !state; $('#cPause').textContent = paused ? '▶️ 이어서 말하기' : '⏸ 잠깐 멈춤';
     ko.textContent = state === 'ko' ? '🇯🇵' : '🇰🇷'; ko.classList.toggle('switchable', !!state);
     $('#cKoCap').textContent = state === 'ja' ? '한국어로' : state === 'ko' ? '일본어로' : '한국어';
     $('#cMicCap').textContent = state ? '다 말했어요' : '말하기';
   }
   async function userTurn(lang) {
     if (busy || !alive() || !$('#cMic') || $('#cMic').classList.contains('listening')) return;
-    let now = lang, soFar = '';
+    let now = lang, soFar = '', clearing = false;
+    paused = false;
     const name = { ja: '일본어', ko: '한국어' };
-    const showLive = ready => { if (alive()) setLive(`${ready ? '●' : '⏳'} ${name[now]}${ready ? '로 듣는 중' : '로 바꾸는 중'}… ${soFar.replace(/《/g, '[').replace(/》/g, ']')}`); };
+    const showLive = ready => {
+      if (!alive()) return;
+      const head = clearing ? '⏳ 지우는 중' : paused ? '⏸ 잠깐 멈춤' : ready ? `● ${name[now]}로 듣는 중` : `⏳ ${name[now]}로 바꾸는 중`;
+      setLive(`${head}… ${soFar.replace(/《/g, '[').replace(/》/g, ']')}`);
+    };
+    pauseTurn = () => { if (!pauseListening()) return false; paused = true; micUI(now); showLive(true); return true; };
+    $('#cPause').onclick = () => {
+      if (!paused) return pauseTurn();
+      stopSpeaking();
+      if (resumeListening()) { paused = false; micUI(now); showLive(true); }
+    };
+    $('#cClear').onclick = () => {
+      stopSpeaking(); clearing = true;
+      if (!clearListening()) { clearing = false; return; }
+      paused = false; soFar = ''; micUI(now); showLive(false);
+    };
     micUI(now); showLive(true); showEnd();
     let alts = [], langs = [];
     try {
       ({ alternatives: alts, langs } = await hear({
         lang, silenceMs: S().callSilence * 1000, startTimeoutMs: 12000, maxMs: 90000,
         onInterim: t => { soFar = t; showLive(true); showEnd(); },
-        onLang: (l, ready) => { if (!alive()) return; now = l; micUI(l); showLive(ready); },
+        onLang: (l, ready) => { if (!alive()) return; now = l; if (ready) clearing = false; paused = false; micUI(l); showLive(ready); },
       }));
     } catch (e) { if (alive()) sys(`⚠️ ${escapeHTML(e.message)}`); }
     finally { if (myNo === callScreenNo) micUI(null); }
@@ -1192,9 +1212,8 @@ function callRoom(conv) {
     send(`[ja] ${heard}`);
   }
 
-  const listening = () => $('#cMic').classList.contains('listening');
   $('#cMic').onclick = () => { if (listening()) return stopListening(); userTurn('ja'); };
-  $('#cKo').onclick = () => { if (listening()) return switchListening(); userTurn('ko'); };
+  $('#cKo').onclick = () => { if (listening()) { stopSpeaking(); return switchListening(); } userTurn('ko'); };
   $('#cReset').onclick = () => {
     if (!confirm('이 대화를 지우고 같은 주제로 처음부터 다시 할까요?')) return;
     conv.resetNo = (conv.resetNo || 0) + 1;

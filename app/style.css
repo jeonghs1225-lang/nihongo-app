@@ -236,3 +236,9 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .btn.round.mic-big.listening.ko-on { background: #2f6fd0 !important; border-color: #2f6fd0 !important; }
 .ko-part { color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .src-list { margin-top: 6px; line-height: 1.5; } .src-list a { color: inherit; }
+
+/* 11차: 말하는 동안만 보이는 지우기·멈춤 */
+.call-bar { flex-wrap: wrap; } .call-tools { flex: 0 0 100%; display: flex; justify-content: center; gap: 8px; } .call-tools[hidden] { display: none; }
+.call-tools .btn { font-size: .88rem; padding: 7px 14px; border-radius: 999px; }
+.btn.round.mic-big.listening.paused { animation: none; opacity: .55; }
+.live { margin-bottom: 180px; scroll-margin-bottom: 180px; }
