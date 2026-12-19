@@ -215,7 +215,7 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 /* 8차: 제목 예문, 대화 저장, 설정 저장, 비용 */
 .ex { word-break: keep-all; overflow-wrap: anywhere; }
 .lesson-item .txt b.ex { font-size: 1.15rem; line-height: 1.7; }
-.lesson-item .txt .pat { font-size: .88rem; color: var(--accent); font-weight: 600; }
+.lesson-item .txt .pat { align-self: flex-start; margin: 3px 0 5px; padding: 1px 9px; border-radius: 999px; background: var(--soft); border: 1px solid var(--soft-line); color: var(--muted); font-size: .8rem; font-weight: 600; }
 .lesson-hero h1.ex { font-size: 1.6rem; line-height: 1.7; margin-bottom: 0; }
 .lesson-hero .hero-pat { color: var(--accent); font-weight: 700; font-size: 1.05rem; margin-bottom: 4px; }
 .calls { display: grid; gap: 8px; }

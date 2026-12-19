@@ -53,6 +53,7 @@ const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${usd * 1450 < 10 ? 
 const LEVELS = [LEVEL1, LEVEL2, LEVEL3];
 const ALL = LEVELS.flatMap(L => L.lessons.map(l => Object.assign(l, { level: L.id })));
 const lessonNum = l => LEVELS[l.level - 1].lessons.indexOf(l) + 1;
+const exHTML = ex => toRubyHTML(ex).replaceAll('|', '<wbr>'); // 제목 예문: |는 줄을 바꿔도 되는 자리
 const lessonLabel = l => `레벨 ${l.level} · ${lessonNum(l)}과`;
 const DRILL_PAGE = 4;     // 바꿔 말하기 한 번에 보여줄 문장 수
 const DRILL_NEED = 4;     // 완료에 필요한 바꿔 말하기 OK 수
@@ -440,7 +441,7 @@ function homeScreen() {
         const nWrong = wrongItems(l).length;
         return `<button class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
           <span class="num">${i + 1}</span>
-          <span class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? toRubyHTML(l.ex) : escapeHTML(l.pattern)}</b>${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.title)} · ${escapeHTML(l.ko)}</small>
+          <span class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? exHTML(l.ex) : escapeHTML(l.pattern)}</b>${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.title)} · ${escapeHTML(l.ko)}</small>
             ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
           <span class="chk">${nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : '›'}</span>
         </button>`;
@@ -516,7 +517,7 @@ function lessonScreen(id, step) {
   const head = `<div class="lesson-head">
     <div class="lesson-hero">
       <div class="small hero-label">${lessonLabel(lesson)} · 이번 과에서 배울 구문</div>
-      ${lesson.ex ? `<h1 class="ex">${toRubyHTML(lesson.ex)}</h1><div class="hero-pat">${escapeHTML(lesson.pattern)}</div>` : `<h1>${escapeHTML(lesson.pattern)}</h1>`}
+      ${lesson.ex ? `<h1 class="ex">${exHTML(lesson.ex)}</h1><div class="hero-pat">${escapeHTML(lesson.pattern)}</div>` : `<h1>${escapeHTML(lesson.pattern)}</h1>`}
       <div class="hero-ko">${escapeHTML(lesson.ko)} <span class="muted small">· ${escapeHTML(lesson.title)}</span></div>
       ${lesson.parts ? `<div class="parts">${lesson.parts.map(([a, b]) => `<span class="part"><b>${escapeHTML(a)}</b><small>${escapeHTML(b)}</small></span>`).join('<span class="plus">+</span>')}</div>` : ''}
     </div>
