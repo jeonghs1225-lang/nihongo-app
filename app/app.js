@@ -207,6 +207,12 @@ function route() {
   if (name === 'test') return lessonTestScreen(a);
   homeScreen();
 }
+// 홈 화면을 내려가면 오른쪽 아래에 작은 "맨 위로" 버튼
+const toTop = document.getElementById('toTop');
+const drawToTop = () => { toTop.hidden = !!location.hash.replace(/^#\/?/, '') || window.scrollY < 400; };
+window.addEventListener('scroll', drawToTop, { passive: true });
+window.addEventListener('hashchange', drawToTop);
+toTop.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 const homeOrList = name => name === 'saved' ? savedScreen() : name === 'vocab' ? vocabScreen() : homeScreen();
 // 설정·복습 등에서 뒤로 가면 보던 수업으로 돌아감
 document.getElementById('back').onclick = () => {

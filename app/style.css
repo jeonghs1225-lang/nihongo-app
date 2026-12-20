@@ -306,3 +306,6 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .yomi { font-size: .95rem; color: var(--ink); line-height: 1.7; } .bubble.fix .yomi { color: inherit; }
 .rp small .now { font-size: inherit; color: var(--accent); } .rp-go { margin-top: 2px; padding: 2px 10px; border-radius: 999px; background: var(--accent); color: #fff; font-size: .78rem; font-weight: 700; }
 .call-open { flex-direction: row; align-items: baseline; gap: 10px; } .call-item { min-width: 0; } .call-open small { flex: none; } .call-open .last { min-width: 0; }
+
+/* 18차: 홈 맨 위로 버튼 */
+.to-top { position: fixed; right: 14px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 9; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 1.2rem; box-shadow: 0 3px 10px rgba(0,0,0,.2); cursor: pointer; touch-action: manipulation; }
