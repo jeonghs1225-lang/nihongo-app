@@ -4,6 +4,7 @@ import { LEVEL3 } from './lessons-l3.js';
 import { EXTRA } from './lessons-extra.js';
 import { FORMS, FORM_LINKS, GROUP_VERBS } from './forms.js';
 import { TESTS } from './tests.js';
+import { addHintWords, withRuby, hintChunks } from './hints.js';
 import { coreHTML } from './core.js';
 import { scoreWithAlts, ALT_TEXTS } from './answers.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
@@ -88,6 +89,10 @@ registerReadings(ALL.flatMap(l => {
   return [...it.ex, ...it.follow, ...it.drills].map(x => x.jp)
     .concat([...l.drills, ...l.follow].flatMap(d => (d.w || []).map(w => w[0])));
 }).concat(FORMS.flatMap(f => f.items.map(x => x.jp)), Object.values(TESTS).flatMap(t => t.flat().flatMap(x => [x.jp, ...x.w.map(w => w[0])])), ALT_TEXTS));
+addHintWords([
+  ...ALL.flatMap(l => [...l.kanji.map(([k, r, m]) => [withRuby(k, r), m]), ...[...l.drills, ...l.follow].flatMap(d => d.w || [])]),
+  ...Object.values(TESTS).flat(2).flatMap(x => x.w),
+]);
 const lessonOf = id => ALL.find(l => l.id === id);
 const lessonIdOfCard = cid => cid.split('-').slice(0, 2).join('-');
 
@@ -502,10 +507,11 @@ function homeScreen() {
         const t = store.tests[l.id];
         return `<div class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
           <span class="num">${i + 1}</span>
-          <button class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? exHTML(l.ex) : escapeHTML(l.pattern)}</b>${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.title)} · ${escapeHTML(l.ko)}</small>
-            ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</button>
-          <span class="side"><span class="chk">${nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : '›'}</span>
+          <button class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? exHTML(l.ex) : escapeHTML(l.pattern)}</b></button>
+          <span class="side">${nWrong || isDone || pct > 0 ? `<span class="chk">${nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : ''}</span>` : ''}
             <button class="btn test-btn" data-test="${l.id}" aria-label="${i + 1}과 테스트">📝 ${t ? `${t.ok}/${t.n}` : '테스트'}</button></span>
+          <span class="sub">${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.ko)}</small>
+            ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
         </div>`;
       }).join('')}
     </div>`;
@@ -729,12 +735,13 @@ function savedScreenKeepScroll() { const y = window.scrollY; savedScreen(); wind
 
 // ---------- 모은 문장 복습 테스트 ----------
 // 한국어 → 일본어로 말하기, 한 문장씩. 대화는 줄마다 한 문제 (앞사람 말을 힌트로). 첫 시도만 점수로 기록.
+const SAVED_HINTS = 2; // 테스트 한 번(10문장)에 쓸 수 있는 단어 힌트 수
 function savedTestScreen() {
   const pool = store.saved.flatMap(x => x.dialog
     ? x.dialog.map(([sp, jp, ko], j) => ({ jp, ko, sp, ctx: j > 0 ? `${x.dialog[j - 1][0]}: ${x.dialog[j - 1][2]}` : '', lid: x.lid }))
     : [{ jp: x.jp, ko: x.ko, sp: x.sp || '', ctx: x.ctx || '', lid: x.lid }]);
   if (!pool.length) { render(`<h1>📝 복습 테스트</h1><div class="card center"><div class="big-emoji">⭐</div><p>모은 문장이 없어요.</p></div>`); return; }
-  speakTest({ queue: shuffle(pool).slice(0, 10), title: '모은 문장 복습', again: savedTestScreen, exitText: '모은 문장', exit: 'saved' });
+  speakTest({ queue: shuffle(pool).slice(0, 10), title: '모은 문장 복습', hints: SAVED_HINTS, again: savedTestScreen, exitText: '모은 문장', exit: 'saved' });
 }
 
 // 결과 화면의 "다시 볼 문장": 듣고 말하며 바로 복습할 수 있는 문장 카드
@@ -758,10 +765,47 @@ function lessonTestScreen(id) {
   });
 }
 
+// ---------- 단어 힌트: 한국어 문장에서 단어를 누르면 일본어 사전형을 보여줌 (hints.js) ----------
+function bindHints(card, c, { max, used, use }) {
+  const chunks = hintChunks(c.ko, c.jp);
+  if (!chunks.some(x => x.word)) return;
+  const ko = $('.ko', card);
+  ko.classList.add('hintable');
+  ko.innerHTML = chunks.map((x, i) => x.word ? `<button class="hw" data-i="${i}">${escapeHTML(x.t)}</button>` : escapeHTML(x.t)).join('');
+  const box = document.createElement('div');
+  box.className = 'hint-box';
+  box.innerHTML = '<div class="small muted"></div><div class="chips"></div>';
+  ko.after(box);
+  const shown = () => !$('.jp', card).classList.contains('hidden-jp'); // 정답이 이미 보이면 힌트 수를 쓰지 않음
+  const draw = () => {
+    const left = max - used();
+    box.firstChild.textContent = shown() ? '💡 단어를 누르면 일본어 사전형이 보여요' : left > 0 ? `💡 모르는 단어를 누르면 일본어가 보여요 · 남은 힌트 ${left}/${max}` : `💡 힌트 ${max}개를 다 썼어요`;
+    ko.classList.toggle('used-up', left <= 0 && !shown());
+  };
+  draw();
+  new MutationObserver(draw).observe($('.jp', card), { attributes: true, attributeFilter: ['class'] });
+  $$('.hw', ko).forEach(b => b.onclick = () => {
+    if (b.classList.contains('on')) return;
+    if (!shown()) {
+      if (used() >= max) return toast(`힌트 ${max}개를 다 썼어요`);
+      use();
+    }
+    const x = chunks[b.dataset.i];
+    b.classList.add('on');
+    const chip = document.createElement('button');
+    chip.className = 'chip hint-word';
+    chip.innerHTML = `<small>${escapeHTML(x.t)}</small> <b>${toRubyHTML(x.word)}</b> 🔊`;
+    chip.onclick = () => { if (!$('.listening')) say(x.word.replace(' / ', '、').replace('〜', '')); };
+    box.lastChild.appendChild(chip);
+    draw();
+  });
+}
+
 // ---------- 말하기 테스트 공용 ----------
 // queue: [{ jp, ko, sp, ctx, lid, w }]. onFinish는 처음 한 바퀴의 점수만 받음 ("틀린 것만 다시"는 제외)
-function speakTest({ queue, title, again, againText = '한 번 더', exitText, exit, onFinish = null }) {
+function speakTest({ queue, title, again, againText = '한 번 더', exitText, exit, onFinish = null, hints = 0 }) {
   const missed = [];
+  let hintsUsed = 0;
   let correct = 0;
   const show = i => {
     if (i >= queue.length) {
@@ -770,7 +814,7 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
         <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">${againText}</button><button class="btn" id="exit">${exitText}</button></div></div>
         ${missedHTML(missed)}`);
       bindMissed(missed, c => c.lid || null);
-      if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, againText, exitText, exit });
+      if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, againText, exitText, exit, hints });
       $('#again').onclick = again; $('#exit').onclick = () => go(exit);
       return;
     }
@@ -782,6 +826,7 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
       <div class="nav"><span></span><button class="btn primary" id="nextCard">다음 →</button></div>`);
     $$('.words [data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
     bindWordChips(main, c.lid);
+    if (hints) bindHints($('.sentence'), c, { max: hints, used: () => hintsUsed, use: () => { hintsUsed++; } });
     let graded = null;
     bindSentenceCards({
       onGraded: (card, r) => {

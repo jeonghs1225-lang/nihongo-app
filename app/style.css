@@ -215,7 +215,7 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 /* 8차: 제목 예문, 대화 저장, 설정 저장, 비용 */
 .ex { word-break: keep-all; overflow-wrap: anywhere; }
 .lesson-item .txt b.ex { font-size: 1.15rem; line-height: 1.7; }
-.lesson-item .txt .pat { align-self: flex-start; margin: 3px 0 5px; padding: 1px 9px; border-radius: 999px; background: var(--soft); border: 1px solid var(--soft-line); color: var(--muted); font-size: .8rem; font-weight: 600; }
+.lesson-item .pat { align-self: flex-start; margin: 3px 0 5px; padding: 1px 9px; border-radius: 999px; background: var(--soft); border: 1px solid var(--soft-line); color: var(--muted); font-size: .8rem; font-weight: 600; }
 .lesson-hero h1.ex { font-size: 1.6rem; line-height: 1.7; margin-bottom: 0; }
 .lesson-hero .hero-pat { color: var(--accent); font-weight: 700; font-size: 1.05rem; margin-bottom: 4px; }
 .calls { display: grid; gap: 8px; }
@@ -267,3 +267,18 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .top { flex-wrap: nowrap; }
 .vol-pop { position: absolute; top: 100%; right: 8px; width: min(320px, calc(100vw - 16px)); padding: 8px 14px; background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.2); }
 .vol-pop .row { flex-wrap: nowrap; } .vol-pop b { min-width: 3em; text-align: right; } .vol-pop .btn { flex: none; padding: 6px 10px; }
+
+/* 15차: 홈 과 목록 두 줄 배치, 단어 힌트 */
+.lesson-item { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 4px 12px; }
+.lesson-item .num { grid-row: 1 / span 2; align-self: center; }
+.lesson-item .side { gap: 4px; }
+.lesson-item .sub { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.lesson-item .sub .pat { margin: 0; align-self: center; }
+.lesson-item .sub small { color: var(--muted); font-size: .88rem; }
+.lesson-item .sub .mini-bar { flex: 0 0 100%; margin-top: 2px; }
+.ko.hintable { font-size: 1.1rem; line-height: 2; color: var(--ink); margin-bottom: 2px; }
+.hw { font: inherit; color: inherit; background: none; border: 0; border-bottom: 2px dotted var(--muted); border-radius: 0; padding: 0 1px; cursor: pointer; }
+.hw.on { background: var(--soft); border-bottom: 2px solid var(--accent); font-weight: 700; }
+.used-up .hw:not(.on) { border-bottom-color: transparent; cursor: default; }
+.hint-box { margin: 4px 0 10px; }
+.hint-word b { font-size: 1.2rem; line-height: 1.8; }
