@@ -282,3 +282,15 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .used-up .hw:not(.on) { border-bottom-color: transparent; cursor: default; }
 .hint-box { margin: 4px 0 10px; }
 .hint-word b { font-size: 1.2rem; line-height: 1.8; }
+
+/* 16차: 롤플레잉, 대화 종류 */
+.topic, .rp { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; white-space: normal; } .topic small, .rp small { color: var(--muted); font-weight: 400; line-height: 1.5; }
+.rps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .rp { padding: 12px; justify-content: flex-start; } .rp b { font-size: 1rem; } .rp small { font-size: .8rem; word-break: keep-all; } .rp-ok { color: var(--ok); }
+.rp-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; } .rp-steps .chip { font-size: .85rem; padding: 5px 10px; } .rp-steps .chip.on { background: var(--primary); color: var(--bg); border-color: var(--primary); }
+.rp-goals { position: sticky; top: calc(60px + env(safe-area-inset-top)); z-index: 4; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 14px; margin-bottom: 8px; box-shadow: 0 4px 12px rgba(0,0,0,.06); }
+.rp-goals ul { list-style: none; margin: 2px 0 4px; padding: 0; } .rp-goals li { font-size: .92rem; line-height: 1.65; } .rp-goals li.on { color: var(--muted); }
+.rp-goals .rp-phrases { max-height: 38vh; overflow: auto; }
+.rp-ph { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-top: 1px solid var(--line); padding: 6px 0; cursor: pointer; } .rp-ph:first-child { border-top: 0; }
+.rp-ph .jp { font-size: 1.1rem; line-height: 1.9; } .rp-ph small { display: block; color: var(--muted); }
+.rp-done { border-color: var(--ok); } .rp-tips { margin: 0; padding-left: 20px; line-height: 1.8; } .rp-tips li + li { margin-top: 8px; }
+.bubble.sys b { color: var(--ink); }
