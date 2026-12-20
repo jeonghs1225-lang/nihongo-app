@@ -91,8 +91,8 @@ label { display: block; margin: 10px 0; font-size: .92rem; } label.inline { disp
 .fab { position: fixed; right: 16px; bottom: calc(18px + env(safe-area-inset-bottom)); width: 64px; height: 64px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 1.4rem; box-shadow: 0 6px 20px rgba(0,0,0,.25); display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; }
 .fab span { font-size: .65rem; }
 
-.modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
-.sheet { background: var(--card); width: 100%; max-width: 640px; max-height: 85vh; overflow: auto; border-radius: 18px 18px 0 0; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.sheet { background: var(--card); width: 100%; max-width: 640px; max-height: 80vh; max-height: 80dvh; overflow: auto; border-radius: 18px; padding: 16px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
 .sheet-head { display: flex; justify-content: space-between; align-items: center; }
 
 .topics { display: grid; gap: 8px; } .topic { text-align: left; padding: 16px; }
@@ -294,3 +294,15 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .rp-ph .jp { font-size: 1.1rem; line-height: 1.9; } .rp-ph small { display: block; color: var(--muted); }
 .rp-done { border-color: var(--ok); } .rp-tips { margin: 0; padding-left: 20px; line-height: 1.8; } .rp-tips li + li { margin-top: 8px; }
 .bubble.sys b { color: var(--ink); }
+
+/* 17차: 테스트 핵심 구문·듣기 제한, 할 일 상자, 읽기, 롤플레잉 진도 */
+.test-pat { margin: 6px 0; } .test-pat b { color: var(--accent); font-size: 1.05rem; }
+.card.dialog > .sentence:last-child { border-bottom: 0; }
+.no-furi .bubble.suggest rt, .no-furi .bubble.fix rt { visibility: visible; } /* 따라 말해야 하는 문장은 설정과 상관없이 읽기를 보여줌 */
+.play.spent, .slow.spent { opacity: .35; }
+.dialog .sentence ~ .sentence .hint-box > .muted { display: none; }
+.rp-goals { background: #fff3d6; border: 2px solid var(--close); } .rp-goals .rp-ph { border-top-color: rgba(120,90,0,.25); }
+@media (prefers-color-scheme: dark) { .rp-goals { background: #3a3013; } }
+.yomi { font-size: .95rem; color: var(--ink); line-height: 1.7; } .bubble.fix .yomi { color: inherit; }
+.rp small .now { font-size: inherit; color: var(--accent); } .rp-go { margin-top: 2px; padding: 2px 10px; border-radius: 999px; background: var(--accent); color: #fff; font-size: .78rem; font-weight: 700; }
+.call-open { flex-direction: row; align-items: baseline; gap: 10px; } .call-item { min-width: 0; } .call-open small { flex: none; } .call-open .last { min-width: 0; }

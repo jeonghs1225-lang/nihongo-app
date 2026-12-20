@@ -3,7 +3,7 @@ import { LEVEL2 } from './lessons-l2.js';
 import { LEVEL3 } from './lessons-l3.js';
 import { EXTRA } from './lessons-extra.js';
 import { FORMS, FORM_LINKS, GROUP_VERBS } from './forms.js';
-import { TESTS } from './tests.js';
+import { TESTS, linesOf } from './tests.js';
 import { addHintWords, withRuby, hintChunks } from './hints.js';
 import { ROLEPLAYS, RP_WORDS } from './roleplays.js';
 import { coreHTML } from './core.js';
@@ -22,7 +22,10 @@ const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true,
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
-  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.rpDone ??= {}; s.deviceId ??= Math.random().toString(36).slice(2, 8);
+  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.rpDone ??= {}; s.rpCalls ??= {};
+  // 16차까지 '이어서 하기'에 섞여 있던 롤플레잉을 버튼별로 하나씩 옮김 (가장 최근 것)
+  for (const c of s.calls) if (c.rp) s.rpCalls[c.rp.id] ??= c;
+  s.calls = s.calls.filter(c => !c.rp); s.deviceId ??= Math.random().toString(36).slice(2, 8);
   s.settings = { ...DEFAULT_SETTINGS, ...(s.settings || {}) };
   const v = s.settings.ver || 1;
   if (v < 2) s.settings.rate = 1.0;          // 기본 읽기 속도 상향
@@ -89,7 +92,7 @@ registerReadings(ALL.flatMap(l => {
   const it = lessonItems(l);
   return [...it.ex, ...it.follow, ...it.drills].map(x => x.jp)
     .concat([...l.drills, ...l.follow].flatMap(d => (d.w || []).map(w => w[0])));
-}).concat(FORMS.flatMap(f => f.items.map(x => x.jp)), Object.values(TESTS).flatMap(t => t.flat().flatMap(x => [x.jp, ...x.w.map(w => w[0])])), ALT_TEXTS, ROLEPLAYS.flatMap(r => [...r.say, ...r.steps.flatMap(s => s.phrases)].map(x => x[0]))));
+}).concat(FORMS.flatMap(f => f.items.map(x => x.jp)), Object.values(TESTS).flatMap(t => t.flat().flatMap(x => [...linesOf(x).map(y => y[1]), ...x.w.map(w => w[0])])), ALT_TEXTS, ROLEPLAYS.flatMap(r => [...r.say, ...r.steps.flatMap(s => s.phrases)].map(x => x[0]))));
 addHintWords([
   ...ALL.flatMap(l => [...l.kanji.map(([k, r, m]) => [withRuby(k, r), m]), ...[...l.drills, ...l.follow].flatMap(d => d.w || [])]),
   ...Object.values(TESTS).flat(2).flatMap(x => x.w), ...RP_WORDS,
@@ -631,7 +634,7 @@ function lessonScreen(id, step) {
       : `<div class="card center"><div class="big-emoji">👍</div><p>틀린 문장이 없어요.</p><p class="muted small">예문·따라 말하기·바꿔 말하기에서 정확도가 80% 미만인 문장이 여기에 모여요.</p></div>`;
   }
 
-  if (step === 3) body += `<button class="btn wide" id="toTest2">📝 이 과 테스트 보기 (새 문장 ${TESTS[id][0].length}개씩 ${TESTS[id].length}세트)</button>`;
+  if (step === 3) body += `<button class="btn wide" id="toTest2">📝 이 과 테스트 보기 (새 문제 ${TESTS[id][0].length}개씩 ${TESTS[id].length}세트)</button>`;
   render(`${head}${stepper}${body}${nav}
     <button class="fab" id="koAsk" title="한국어로 질문">🇰🇷<span>질문</span></button>`);
 
@@ -695,7 +698,7 @@ function savedScreen() {
       : sort === 'ko' ? koOf(a.x).localeCompare(koOf(b.x), 'ko')
       : (b.x.at || 0) - (a.x.at || 0));
   render(`<h1>⭐ 모은 문장 <span class="muted small">${list.length}개</span></h1>
-    <button class="btn primary wide" id="mTest">📝 복습 테스트 (무작위 10문장)</button>
+    <button class="btn primary wide" id="mTest">📝 복습 테스트 (무작위 10문제)</button>
     <div class="row"><button class="btn ${savedQuiz ? 'primary' : ''}" id="mQuiz">한→일로 말하기</button><button class="btn ${savedQuiz ? '' : 'primary'}" id="mView">보면서 따라 말하기</button></div>
     <div class="sortbar"><span class="small muted">정렬</span>${Object.entries(SORTS).map(([k, t]) => `<button class="chip ${k === sort ? 'on' : ''}" data-sort="${k}">${t}</button>`).join('')}</div>
     <div class="sortbar"><span class="small muted">보기</span>${Object.entries(FILTERS).map(([k, t]) => `<button class="chip ${k === filter ? 'on' : ''}" data-filter="${k}">${t}</button>`).join('')}</div>
@@ -735,12 +738,11 @@ function savedScreen() {
 function savedScreenKeepScroll() { const y = window.scrollY; savedScreen(); window.scrollTo(0, y); }
 
 // ---------- 모은 문장 복습 테스트 ----------
-// 한국어 → 일본어로 말하기, 한 문장씩. 대화는 줄마다 한 문제 (앞사람 말을 힌트로). 첫 시도만 점수로 기록.
-const TEST_HINTS = 2; // 복습과 모은 문장 테스트 한 번(10문장)에 쓸 수 있는 단어 힌트 수
+// 한국어 → 일본어로 말하기, 한 문장씩. 대화는 전체가 한 문제. 첫 시도만 점수로 기록.
+const TEST_HINTS = 2; // 복습과 모은 문장 테스트 한 번(10문제)에 쓸 수 있는 단어 힌트 수
+const TEST_LISTENS = 1; // 테스트·복습 한 번에 답하기 전 들을 수 있는 횟수 (듣고 따라 하면 맞아 버리므로)
 function savedTestScreen() {
-  const pool = store.saved.flatMap(x => x.dialog
-    ? x.dialog.map(([sp, jp, ko], j) => ({ jp, ko, sp, ctx: j > 0 ? `${x.dialog[j - 1][0]}: ${x.dialog[j - 1][2]}` : '', lid: x.lid }))
-    : [{ jp: x.jp, ko: x.ko, sp: x.sp || '', ctx: x.ctx || '', lid: x.lid }]);
+  const pool = store.saved.map(x => x.dialog ? { lines: x.dialog, lid: x.lid } : { jp: x.jp, ko: x.ko, sp: x.sp || '', ctx: x.ctx || '', lid: x.lid });
   if (!pool.length) { render(`<h1>📝 복습 테스트</h1><div class="card center"><div class="big-emoji">⭐</div><p>모은 문장이 없어요.</p></div>`); return; }
   speakTest({ queue: shuffle(pool).slice(0, 10), title: '모은 문장 복습', hints: TEST_HINTS, again: savedTestScreen, exitText: '모은 문장', exit: 'saved' });
 }
@@ -748,8 +750,35 @@ function savedTestScreen() {
 // 결과 화면의 "다시 볼 문장": 듣고 말하며 바로 복습할 수 있는 문장 카드
 const missedHTML = list => list.length ? `<h2>다시 볼 문장 <span class="muted small">${list.length}개</span></h2>
   <p class="guide">🔊로 듣고 따라 말해 보세요. ☆를 누르면 모은 문장에 저장돼요.</p>
-  ${list.map((c, i) => `<div class="missed" data-i="${i}">${sentenceCard(c.jp, c.ko, { sp: c.sp, ctx: c.ctx })}</div>`).join('')}` : '';
-const bindMissed = (list, lidOf) => $$('.missed').forEach(box => bindSentenceCards({ root: box, lid: lidOf(list[box.dataset.i]) }));
+  ${list.map((c, i) => `<div class="missed" data-i="${i}">${c.lines ? dialogBlock(c.lines, { koMode: 'show' }) : sentenceCard(c.jp, c.ko, { sp: c.sp, ctx: c.ctx })}</div>`).join('')}` : '';
+const bindMissed = (list, lidOf) => $$('.missed').forEach(box => {
+  const c = list[box.dataset.i];
+  bindSentenceCards({ root: box, lid: lidOf(c) });
+  if (c.lines) bindDialogStars(box, lidOf(c), () => c.lines);
+});
+// 테스트에서 답하기 전에는 듣기(🔊·🐢)를 합쳐서 max번만. 정답이 보인 뒤에는 마음껏 들을 수 있음
+function limitListen(cards, label, { max, used, use }) {
+  const hidden = card => $('.jp', card).classList.contains('hidden-jp');
+  const draw = () => {
+    const left = max - used();
+    label.textContent = left > 0 ? `🔊 답하기 전 듣기: ${left}번 남음` : '🔊 듣기를 다 썼어요 (답한 뒤에는 들을 수 있어요)';
+    cards.forEach(card => $$('.play, .slow', card).forEach(b => b.classList.toggle('spent', left <= 0 && hidden(card))));
+  };
+  cards.forEach(card => {
+    $$('.play, .slow', card).forEach(b => {
+      const play = b.onclick;
+      b.onclick = () => {
+        if (hidden(card)) {
+          if (used() >= max) return toast(`답하기 전에는 테스트 한 번에 ${max}번만 들을 수 있어요`);
+          use(); draw();
+        }
+        play();
+      };
+    });
+    new MutationObserver(draw).observe($('.jp', card), { attributes: true, attributeFilter: ['class'] });
+  });
+  draw();
+}
 
 // ---------- 과 테스트: 예문·분석과 같은 유형의 새 문장 (tests.js) ----------
 function lessonTestScreen(id) {
@@ -759,7 +788,7 @@ function lessonTestScreen(id) {
   const last = store.tests[id];
   const set = last ? ((last.set || 0) + 1) % TESTS[id].length : 0;
   speakTest({
-    queue: shuffle(TESTS[id][set].map(x => ({ ...x, lid: id }))), title: `${lessonLabel(l)} 테스트 ${set + 1}세트`,
+    queue: shuffle(TESTS[id][set].map(x => ({ ...x, lid: id }))), title: `${lessonLabel(l)} 테스트 ${set + 1}세트`, pattern: l.pattern.includes('종합') ? '' : l.pattern,
     again: () => lessonTestScreen(id), againText: '다른 세트 풀기',
     ...(fromLesson ? { exitText: '수업으로', exit: fromLesson.slice(1) } : { exitText: '홈으로', exit: '' }),
     onFinish: (ok, n) => { store.tests[id] = { ok, n, at: Date.now(), set }; save(); },
@@ -784,6 +813,7 @@ function bindHints(card, c, { max, used, use }) {
     ko.classList.toggle('used-up', left <= 0 && !shown());
   };
   draw();
+  box.addEventListener('redraw', draw); // 대화 문제에서는 A·B가 힌트 수를 같이 씀
   new MutationObserver(draw).observe($('.jp', card), { attributes: true, attributeFilter: ['class'] });
   $$('.hw', ko).forEach(b => b.onclick = () => {
     if (b.classList.contains('on')) return;
@@ -798,46 +828,57 @@ function bindHints(card, c, { max, used, use }) {
     chip.innerHTML = `<small>${escapeHTML(x.t)}</small> <b>${toRubyHTML(x.word)}</b> 🔊`;
     chip.onclick = () => { if (!$('.listening')) say(x.word.replace(' / ', '、').replace('〜', '')); };
     box.lastChild.appendChild(chip);
-    draw();
+    $$('.hint-box').forEach(b => b.dispatchEvent(new Event('redraw')));
   });
 }
 
 // ---------- 말하기 테스트 공용 ----------
-// queue: [{ jp, ko, sp, ctx, lid, w }]. onFinish는 처음 한 바퀴의 점수만 받음 ("틀린 것만 다시"는 제외)
-function speakTest({ queue, title, again, againText = '한 번 더', exitText, exit, onFinish = null, hints = 0 }) {
+// queue: [{ jp, ko, sp, ctx, lid, w }] 또는 대화 { lines: [[sp, jp, ko], …], lid, w } = 한 문제, 모든 줄을 맞혀야 OK. onFinish는 처음 한 바퀴의 점수만 받음 ("틀린 것만 다시"는 제외)
+function speakTest({ queue, title, again, againText = '한 번 더', exitText, exit, onFinish = null, hints = 0, pattern = '' }) {
   const missed = [];
-  let hintsUsed = 0;
+  let hintsUsed = 0, listensUsed = 0;
+  const pat = pattern ? `<div class="test-pat"><span class="small muted">핵심 구문</span> <b>${escapeHTML(pattern)}</b></div>` : '';
   let correct = 0;
   const show = i => {
     if (i >= queue.length) {
       if (onFinish) onFinish(correct, queue.length);
-      render(`<div class="card center"><div class="big-emoji">${correct === queue.length ? '🎉' : '✨'}</div><div class="muted small">${escapeHTML(title)}</div><h2>${queue.length}문장 중 ${correct}개 OK</h2>
+      render(`<div class="card center"><div class="big-emoji">${correct === queue.length ? '🎉' : '✨'}</div><div class="muted small">${escapeHTML(title)}</div>${pat}<h2>${queue.length}문제 중 ${correct}개 OK</h2>
         <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">${againText}</button><button class="btn" id="exit">${exitText}</button></div></div>
         ${missedHTML(missed)}`);
       bindMissed(missed, c => c.lid || null);
-      if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, againText, exitText, exit, hints });
+      if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, againText, exitText, exit, hints, pattern });
       $('#again').onclick = again; $('#exit').onclick = () => go(exit);
       return;
     }
     const c = queue[i];
-    render(`<div class="muted small">${i + 1} / ${queue.length} · ${escapeHTML(title)} · 한국어 → 일본어로 말하기 · OK ${correct}</div>
+    render(`<div class="muted small">${i + 1} / ${queue.length} · ${escapeHTML(title)} · 한국어 → 일본어로 말하기 · OK ${correct}</div>${pat}
+      <div class="small muted" id="listenLeft"></div>
       ${c.w?.length ? wordBank('낯선 단어', c.w) : ''}
-      ${sentenceCard(c.jp, c.ko, { hideJp: true, sp: c.sp, ctx: c.ctx, practice: false, noStar: true })}
+      ${c.lines ? `<div class="card dialog"><span class="idx">💬 대화 · ${c.lines.length}줄을 모두 말하면 한 문제</span>${c.lines.map(([sp, jp, ko]) => sentenceCard(jp, ko, { hideJp: true, sp, practice: false, noStar: true })).join('')}</div>`
+        : sentenceCard(c.jp, c.ko, { hideJp: true, sp: c.sp, ctx: c.ctx, practice: false, noStar: true })}
       <div id="revTip" class="muted small"></div>
       <div class="nav"><span></span><button class="btn primary" id="nextCard">다음 →</button></div>`);
     $$('.words [data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
     bindWordChips(main, c.lid);
-    if (hints) bindHints($('.sentence'), c, { max: hints, used: () => hintsUsed, use: () => { hintsUsed++; } });
-    let graded = null;
+    const cards = $$('.sentence', main);
+    if (hints) cards.forEach(card => bindHints(card, { jp: card.dataset.jp, ko: card.dataset.ko }, { max: hints, used: () => hintsUsed, use: () => { hintsUsed++; } }));
+    const graded = cards.map(() => null); // 줄마다 첫 시도만
     bindSentenceCards({
       onGraded: (card, r) => {
-        if (graded === null) { graded = r.grade; if (c.lid) record(c.lid, c.jp, r.grade); }
-        if (r.grade !== 'ok') { revealCard(card); say(c.jp); $('#revTip').textContent = '👂 정답을 듣고 한 번 따라 말해 보세요.'; }
-        else $('#revTip').textContent = graded === 'ok' ? '' : '👍 이번엔 OK! (점수는 첫 시도 기준)';
+        const k = cards.indexOf(card), jp = card.dataset.jp;
+        if (graded[k] === null) { graded[k] = r.grade; if (c.lid) record(c.lid, jp, r.grade); }
+        const rest = graded.filter(g => g === null).length;
+        if (r.grade !== 'ok') { revealCard(card); say(jp); $('#revTip').textContent = '👂 정답을 듣고 한 번 따라 말해 보세요.'; }
+        else $('#revTip').textContent = graded[k] !== 'ok' ? '👍 이번엔 OK! (점수는 첫 시도 기준)' : rest ? '👍 좋아요. 나머지 줄도 말해 보세요.' : '';
       },
     });
-    $('.reveal').addEventListener('click', () => { if (graded === null) graded = 'ng'; });
-    $('#nextCard').onclick = () => { if (graded === 'ok') correct++; else missed.push(c); show(i + 1); };
+    limitListen(cards, $('#listenLeft'), { max: TEST_LISTENS, used: () => listensUsed, use: () => { listensUsed++; } });
+    cards.forEach((card, k) => $('.reveal', card).addEventListener('click', () => { if (graded[k] === null) graded[k] = 'ng'; }));
+    $('#nextCard').onclick = () => {
+      if (graded.some(g => g !== null) && graded.includes(null) && !confirm('아직 말하지 않은 줄이 있어요. 다음으로 넘어갈까요?\n(넘어가면 틀린 문제로 남아요)')) return;
+      if (graded.every(g => g === 'ok')) correct++; else missed.push(c);
+      show(i + 1);
+    };
   };
   show(0);
 }
@@ -1050,7 +1091,6 @@ function koQuestionModal(lesson, contextJp) {
   const out = q('#mOut'), text = q('#mText');
   const close = () => { stopListening(); stopSpeaking(); wrap.remove(); };
   q('#mClose').onclick = close;
-  wrap.onclick = e => { if (e.target === wrap) close(); };
 
   const drawCtx = () => {
     q('#ctxBox').innerHTML = context
@@ -1116,7 +1156,7 @@ const dueCards = () => store.cards.filter(c => c.due <= Date.now());
 
 function reviewScreen() {
   let queue = dueCards().sort(() => Math.random() - 0.5).slice(0, 10);
-  let correct = 0, missed = [], hintsUsed = 0;
+  let correct = 0, missed = [], hintsUsed = 0, listensUsed = 0;
   function showCard(i, practice = false) {
     if (i >= queue.length) {
       save();
@@ -1124,12 +1164,13 @@ function reviewScreen() {
         <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">한 번 더</button><button class="btn" id="home">홈</button></div></div>
         ${missedHTML(missed)}`);
       bindMissed(missed, c => lessonIdOfCard(c.id));
-      if (missed.length) $('#retry').onclick = () => { queue = missed; missed = []; correct = 0; hintsUsed = 0; showCard(0, true); };
+      if (missed.length) $('#retry').onclick = () => { queue = missed; missed = []; correct = 0; hintsUsed = 0; listensUsed = 0; showCard(0, true); };
       $('#again').onclick = () => reviewScreen(); $('#home').onclick = () => go('');
       return;
     }
     const c = queue[i];
     render(`<div class="muted small">${i + 1} / ${queue.length} · 한국어 → 일본어로 말하기</div>
+      <div class="small muted" id="listenLeft"></div>
       ${sentenceCard(c.jp, c.ko, { hideJp: true, hint: c.hint, sp: c.sp, ctx: c.ctx, practice: false })}
       <div id="revTip" class="muted small"></div>
       <div class="nav"><span></span><button class="btn primary" id="nextCard">다음 →</button></div>`);
@@ -1143,6 +1184,7 @@ function reviewScreen() {
         else $('#revTip').textContent = graded === 'ok' ? '' : '👍 이번엔 OK! (기록은 첫 시도 기준)';
       },
     });
+    limitListen([$('.sentence')], $('#listenLeft'), { max: TEST_LISTENS, used: () => listensUsed, use: () => { listensUsed++; } });
     $('.reveal').addEventListener('click', () => { if (graded === null) graded = 'ng'; });
     $('#nextCard').onclick = () => {
       if (graded !== 'ok') missed.push(c);
@@ -1183,6 +1225,13 @@ const newCall = x => ({ id: Date.now().toString(36), at: Date.now(), history: []
 const NUMS = '①②③④⑤⑥';
 const rpOf = c => c.rp && ROLEPLAYS.find(r => r.id === c.rp.id);
 const rpDivider = (r, i) => ({ t: 'sys', html: `<b>${NUMS[i]} ${escapeHTML(r.steps[i].t)}</b><br>${escapeHTML(r.steps[i].scene)}<br>상대: ${escapeHTML(r.steps[i].who)}` });
+// 홈 버튼에 보여줄 진도: 끝낸 순서는 ✅, 지금 하는 순서는 굵게
+function rpProgress(r) {
+  const c = store.rpCalls[r.id];
+  if (!c || !c.turns) return `<small>${r.steps.map(s => escapeHTML(s.t)).join(' → ')}</small>`;
+  const all = r.steps.every((_, i) => c.rp.fin[i]);
+  return `<small>${r.steps.map((s, i) => c.rp.fin[i] ? `✅ ${escapeHTML(s.t)}` : i === c.rp.step ? `<b class="now">▶ ${escapeHTML(s.t)}</b>` : `${NUMS[i]} ${escapeHTML(s.t)}`).join('<br>')}</small>${all ? '' : '<span class="rp-go">이어서 하기</span>'}`;
+}
 const newRp = r => ({ rp: { id: r.id, step: 0, done: {}, fin: {}, start: true }, log: [rpDivider(r, 0)] });
 const CALL_KEEP = 10;   // 저장해 두는 대화 수
 const CALL_SEND = 20;   // AI에게 보내는 최근 메시지 수 (주고받기 10번)
@@ -1199,21 +1248,21 @@ function callScreen(id) {
     $('#toSet').onclick = () => go('settings'); return;
   }
   if (id) {
-    const c = store.calls.find(x => x.id === id);
+    const c = store.calls.find(x => x.id === id) || Object.values(store.rpCalls).find(x => x.id === id);
     return c ? callRoom(c) : go('call');
   }
+  const cut = s => [...s].length > 16 ? [...s].slice(0, 16).join('') + '…' : s;
   const lastOf = c => { const x = [...c.log].reverse().find(y => y.t === 'ai' || y.t === 'me'); return !x ? '' : x.jp ? toSurface(x.jp) : x.text.replace(/《/g, '[').replace(/》/g, ']'); };
   const open = new Set(store.ui.callsOpen ? store.calls : store.calls.slice(0, 2)); // 평소에는 최근 2개만
   render(`<h1>📞 전화 회화</h1>
     ${store.calls.length ? `<h2>이어서 하기</h2><div class="calls">${store.calls.filter(c => open.has(c)).map(c => `<div class="call-item">
-        <button class="call-open" data-id="${c.id}"><b>${escapeHTML(c.topic)}</b>
-          <small>${new Date(c.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} · ${rpOf(c) ? `순서 ${c.rp.step + 1}/${rpOf(c).steps.length} · ` : ''}${c.turns}번 주고받음 · ${won(c.cost)}</small>
-          <small class="last">${escapeHTML(lastOf(c))}</small></button>
+        <button class="call-open" data-id="${c.id}"><small>${new Date(c.at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</small>
+          <span class="last">${escapeHTML(cut(lastOf(c)))}</span></button>
         <button class="btn icon call-del" data-id="${c.id}" title="이 대화 지우기">🗑</button></div>`).join('')}</div>
       ${store.calls.length > 2 ? `<button class="btn ghost tiny" id="moreCalls">${store.ui.callsOpen ? '접기 ▴' : `지난 대화 ${store.calls.length - 2}개 더 보기 ▾`}</button>` : ''}
       <p class="muted small">최근 대화 ${CALL_KEEP}개까지 이 기기에 저장돼요. 저장만으로는 비용이 들지 않아요. <button class="btn ghost tiny" id="delAll">모두 지우기</button></p>` : ''}
-    <h2>🎭 롤플레잉</h2><p class="muted">일본 여행에서 겪는 상황을 순서대로 연습해요. 순서마다 할 말을 다 하면 다음 순서로 넘어가요.</p>
-    <div class="rps">${ROLEPLAYS.map(r => `<button class="btn rp" data-rp="${r.id}"><b>${r.icon} ${escapeHTML(r.title)}${store.rpDone[r.id] ? ' <span class="rp-ok">✓</span>' : ''}</b><small>${r.steps.map(s => escapeHTML(s.t)).join(' → ')}</small></button>`).join('')}</div>
+    <h2>🎭 롤플레잉</h2><p class="muted">일본 여행에서 겪는 상황을 순서대로 연습해요. 순서마다 할 말을 다 하면 다음 순서로 넘어가요. 하던 상황을 누르면 이어서 해요.</p>
+    <div class="rps">${ROLEPLAYS.map(r => `<button class="btn rp" data-rp="${r.id}"><b>${r.icon} ${escapeHTML(r.title)}${store.rpDone[r.id] ? ' <span class="rp-ok">✓</span>' : ''}</b>${rpProgress(r)}</button>`).join('')}</div>
     <h2>💬 ゆき와 대화</h2><p class="muted">친구와 통화하듯 이야기해요. 궁금한 걸 물으면 쉬운 일본어로 답해 줘요.</p>
     <div class="topics">${TALKS.map(t => `<button class="btn topic" data-kind="${t.kind}"><b>${t.icon} ${t.t}</b><small>${t.d}${t.kind === 'news' && !S().webSearch ? ' (설정에서 웹 검색을 켜야 소식을 찾아요)' : ''}</small></button>`).join('')}</div>
     <div class="card small cost-card"><b>💰 이번 달 AI 비용</b> ${won(monthUsage().cost)}<div class="muted tinytext">${costNote}</div></div>`);
@@ -1224,7 +1273,8 @@ function callScreen(id) {
   });
   $$('.rp').forEach(b => b.onclick = () => {
     const r = ROLEPLAYS.find(x => x.id === b.dataset.rp);
-    start(newCall({ topic: `${r.icon} ${r.title}`, ...newRp(r) }));
+    const c = store.rpCalls[r.id] ??= newCall({ topic: `${r.icon} ${r.title}`, ...newRp(r) }); // 하던 게 있으면 이어서
+    save(); go('call/' + c.id);
   });
   if ($('#moreCalls')) $('#moreCalls').onclick = () => { store.ui.callsOpen = !store.ui.callsOpen; save(); keepScroll(() => callScreen()); };
   $$('.call-open').forEach(b => b.onclick = () => go('call/' + b.dataset.id));
@@ -1241,20 +1291,27 @@ const rpStepDone = (r, rp) => (rp.done[rp.step] || []).length >= r.steps[rp.step
 // 순서 i를 처음부터 시작. 바로 다음 순서로 갈 때만 앞 대화를 기억함 (인원, 이름 등)
 function rpStart(conv, r, i) {
   const rp = conv.rp;
-  conv.history = i === rp.step + 1 ? conv.history.slice(-10).map(m => ({ ...m, content: m.content.replace(/"goals_done":\[[^\]]*\]/, '"goals_done":[]') })) : [];
+  if (i === rp.step) { // 이 순서만 다시: 앞 순서의 대화와 기억은 그대로
+    conv.history = [...(rp.base || [])];
+    let k = conv.log.length - 1;
+    while (k >= 0 && !(conv.log[k].t === 'sys' && conv.log[k].html?.startsWith(`<b>${NUMS[i]} `))) k--;
+    if (k >= 0) conv.log.splice(k);
+  } else conv.history = i === rp.step + 1 ? conv.history.slice(-10).map(m => ({ ...m, content: m.content.replace(/"goals_done":\[[^\]]*\]/, '"goals_done":[]') })) : [];
+  rp.base = [...conv.history];
   conv.resetNo = (conv.resetNo || 0) + 1; callPending.delete(conv.id);
   Object.assign(rp, { step: i, start: true, tips: false }); rp.done[i] = [];
   Object.assign(conv, { mode: 'normal', target: '', at: Date.now() });
   conv.log.push(rpDivider(r, i));
   save(); callRoom(conv);
 }
+const RP_REDO = t => `「${t}」 순서만 처음부터 다시 할까요?\n(앞 순서의 대화는 그대로 있어요)`;
 function bindRpSteps(conv, r) {
   const rp = conv.rp;
   $$('[data-step]').forEach(b => b.onclick = () => {
     const i = Number(b.dataset.step);
     if (i === r.steps.length) { if (!rp.tips) { rp.tips = true; save(); callRoom(conv); } return; }
     if (rp.tips && i === rp.step) { rp.tips = false; save(); return callRoom(conv); } // 하던 순서로 돌아가기
-    if (i === rp.step) { if (confirm(`「${r.steps[i].t}」 순서를 처음부터 다시 할까요?`)) rpStart(conv, r, i); return; }
+    if (i === rp.step) { if (confirm(RP_REDO(r.steps[i].t))) rpStart(conv, r, i); return; }
     if (!rpStepDone(r, rp) && !confirm(`지금 순서가 아직 안 끝났어요. 「${r.steps[i].t}」 순서로 옮길까요?`)) return;
     rpStart(conv, r, i);
   });
@@ -1267,9 +1324,9 @@ function rpTipsScreen(conv, r) {
     ${r.say.map(([jp, ko, note]) => sentenceCard(jp, ko, { note })).join('')}
     <h2>👂 자주 듣는 말</h2><div class="card rp-phrases">${rpPhrases(r.hear)}</div>
     <h2>💡 알아 두면 좋은 팁</h2><div class="card"><ul class="rp-tips">${r.tips.map(t => `<li>${rubyInHTML(escapeHTML(t))}</li>`).join('')}</ul></div>
-    <div class="row center"><button class="btn" id="rpAgain">처음부터 다시</button><button class="btn primary" id="toList">목록으로</button></div>`);
+    <div class="row center"><button class="btn" id="rpAgain">모든 순서를 처음부터</button><button class="btn primary" id="toList">목록으로</button></div>`);
   bindSentenceCards(); bindRpSteps(conv, r); bindRpPhrases();
-  $('#rpAgain').onclick = () => { if (confirm('이 롤플레잉을 처음부터 다시 할까요?')) resetCall(conv); };
+  $('#rpAgain').onclick = () => { if (confirm('이 롤플레잉의 대화를 모두 지우고 첫 순서부터 다시 할까요?')) resetCall(conv); };
   $('#toList').onclick = () => go('call');
 }
 const rpPhrases = list => list.map(([jp, ko]) => `<button class="rp-ph" data-ph="${escapeHTML(jp)}"><span class="jp">${toRubyHTML(jp)}</span> 🔊<small>${escapeHTML(ko)}</small></button>`).join('');
@@ -1297,7 +1354,7 @@ function callRoom(conv) {
 
   render(`<div class="call-head"><div>${R ? `<b>${escapeHTML(conv.topic)}</b>` : `<b>ゆき</b> <span class="muted small">· ${escapeHTML(conv.topic)}</span>`}</div></div>
     ${R ? `${rpStepBar(R, rp)}<div class="rp-goals" id="rpGoals"></div>` : ''}
-    <div class="call-sub"><span class="muted small" id="callCost"></span><button class="btn ghost tiny" id="cReset">🔄 대화 초기화</button></div>
+    <div class="call-sub"><span class="muted small" id="callCost"></span><button class="btn ghost tiny" id="cReset">🔄 ${R ? '이 순서만 다시' : '대화 초기화'}</button></div>
     <div id="log" class="log"></div>
     <div id="rpDone"></div>
     <div id="live" class="live muted"></div>
@@ -1335,12 +1392,14 @@ function callRoom(conv) {
   drawRp(); if (R) bindRpSteps(conv, R);
 
   const koPart = html => html.replace(/《([^》]*)》/g, '<b class="ko-part">[$1]</b>'); // 도중에 한국어로 말한 부분
+  // AI가 한자에 읽기를 빠뜨렸으면 문장 전체를 히라가나로 아래에 적음
+  const yomiHTML = x => x.yomi && /[一-鿿々]/.test(x.jp.replace(/[一-鿿々]+\[[^\]]+\]/g, '')) ? `<div class="yomi">${escapeHTML(x.yomi)}</div>` : '';
   // 말풍선 데이터 → 화면
   function draw(x, scroll = true) {
     const d = document.createElement('div');
     d.className = 'bubble ' + ({ 'ko-ans': 'ai ko-ans', 'me-ko': 'me ko' }[x.t] || x.t);
-    if (x.t === 'ai' || x.t === 'suggest') d.innerHTML = `<div class="jp">${toRubyHTML(x.jp)}</div>${x.ko ? `<div class="ko">${escapeHTML(x.ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>${x.hard ? '<div class="small muted">💡 전화 회화에서 다루기엔 어려운 주제예요. 더 쉬운 질문으로 바꿔 보세요.</div>' : ''}${x.src?.length ? `<div class="src-list small muted">🔎 찾아본 자료: ${x.src.map(s => `<a href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(s.title)}</a>`).join(' · ')}</div>` : ''}`;
-    else if (x.t === 'fix') d.innerHTML = `<div>✍️ ${x.ko ? '<span class="small">일본어로 말하면:</span>' : x.mix ? '<span class="small">전부 일본어로:</span>' : `<s>${escapeHTML(toSurface(x.wrong))}</s> →`} <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div><div class="small">${toRubyHTML(x.text)}</div>`;
+    if (x.t === 'ai' || x.t === 'suggest') d.innerHTML = `<div class="jp">${toRubyHTML(x.jp)}</div>${yomiHTML(x)}${x.ko ? `<div class="ko">${escapeHTML(x.ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>${x.hard ? '<div class="small muted">💡 전화 회화에서 다루기엔 어려운 주제예요. 더 쉬운 질문으로 바꿔 보세요.</div>' : ''}${x.src?.length ? `<div class="src-list small muted">🔎 찾아본 자료: ${x.src.map(s => `<a href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(s.title)}</a>`).join(' · ')}</div>` : ''}`;
+    else if (x.t === 'fix') d.innerHTML = `<div>✍️ ${x.ko ? '<span class="small">일본어로 말하면:</span>' : x.mix ? '<span class="small">전부 일본어로:</span>' : `<s>${escapeHTML(toSurface(x.wrong))}</s> →`} <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div>${yomiHTML(x)}<div class="small">${toRubyHTML(x.text)}</div>`;
     else if (x.t === 'ko-ans') d.innerHTML = `💬 ${toRubyHTML(x.text)} <button class="btn icon tiny">🔊</button>`;
     else if (x.t === 'sys') d.innerHTML = x.html;
     else d.innerHTML = koPart(escapeHTML(x.text)) + (x.grade ? `<div class="small grade ${x.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[x.grade]} ${x.pct}%</div>` : '');
@@ -1395,12 +1454,12 @@ function callRoom(conv) {
     const speakList = [];
     if (d.ko_intent === 'translate' && d.suggest_ja) {
       conv.mode = 'repeat-suggest'; conv.target = d.suggest_ja;
-      add({ t: 'suggest', jp: d.suggest_ja, ko: '이렇게 말해 보세요' });
+      add({ t: 'suggest', jp: d.suggest_ja, yomi: d.suggest_yomi || '', ko: '이렇게 말해 보세요' });
       return { say: [() => say(d.suggest_ja)], live: '👆 따라 말해 보세요' };
     }
     if (d.ko_intent === 'question' && d.ko_answer) { add({ t: 'ko-ans', text: d.ko_answer }); speakList.push(() => sayMixed(d.ko_answer)); }
     if (d.reply_ja) { add({ t: 'ai', jp: d.reply_ja, ko: d.reply_ko || '', ...(src.length ? { src } : {}), ...(d.too_hard ? { hard: true } : {}) }); speakList.push(() => sayLong(d.reply_ja)); }
-    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, text: d.correction.explain_ko || '', ...(mix ? { mix: true } : {}), ...(ko ? { ko: true } : {}) });
+    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, yomi: d.correction.yomi || '', text: d.correction.explain_ko || '', ...(mix ? { mix: true } : {}), ...(ko ? { ko: true } : {}) });
     save();
     return { say: speakList, live: R && rpStepDone(R, rp) ? '' : '🎤를 눌러 대답하세요' };
   }
@@ -1467,7 +1526,8 @@ function callRoom(conv) {
   $('#cMic').onclick = () => { if (listening()) return stopListening(); userTurn('ja'); };
   $('#cKo').onclick = () => { if (listening()) { stopSpeaking(); return switchListening(); } userTurn('ko'); };
   $('#cReset').onclick = () => {
-    if (confirm(R ? '이 롤플레잉을 처음부터 다시 할까요?' : '이 대화를 지우고 처음부터 다시 할까요?')) resetCall(conv);
+    if (R) { if (confirm(RP_REDO(R.steps[rp.step].t))) rpStart(conv, R, rp.step); }
+    else if (confirm('이 대화를 지우고 처음부터 다시 할까요?')) resetCall(conv);
   };
   $('#cEnd').onclick = () => {
     ended = true; stopListening(); stopSpeaking(); setLive('');

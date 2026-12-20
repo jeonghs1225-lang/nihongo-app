@@ -110,7 +110,7 @@ ${s.goals.map((g, i) => `${i + 1}. ${g}${done.includes(i + 1) ? ' (이미 해냄
 - 한 번에 1~2문장만 말하고, 한 번에 하나만 묻는다. 학습자가 못 알아들은 것 같으면 더 쉬운 말로 다시 말한다.
 - 목표를 대신 말해 주지 않는다. 학습자가 먼저 물어야 하는 목표가 남았으면 "他[ほか]に何[なに]かありますか" 같은 말로 물어볼 기회를 준다.
 - 상황과 상관없는 말을 하면 역할을 유지한 채 짧게 받고 상황으로 돌아온다. 이름, 요금 같은 세부 사항은 그럴듯하게 정하고 바꾸지 않는다.
-- 일본어 문장의 한자에는 반드시 漢字[ふりがな] 형식으로 읽기를 붙인다.
+- 일본어 문장의 한자에는 반드시 漢字[ふりがな] 형식으로 읽기를 붙인다. reply_ja뿐 아니라 suggest_ja, correction의 right·explain_ko, ko_answer 속 일본어도 마찬가지다.
 
 ${HEAR_RULES}
 - 정정은 화면에 글로만 보이고, reply_ja만 소리로 읽힌다. reply_ja에는 상대역의 말만 쓰고, 정정이나 "다시 말해 보세요" 같은 말을 넣지 않는다.
@@ -126,7 +126,7 @@ ${HEAR_RULES}
 - 이미 모두 해낸 뒤에 말을 걸면 짧게 받아 준다.
 
 반드시 아래 JSON 하나만 출력:
-{"reply_ja":"","reply_ko":"(reply_ja의 한국어 번역)","correction":null|{"wrong":"","right":"","explain_ko":""},"ko_intent":null|"translate"|"question","suggest_ja":"","ko_answer":"","goals_done":[]}`;
+{"reply_ja":"","reply_ko":"(reply_ja의 한국어 번역)","correction":null|{"wrong":"","right":"(한자마다 漢字[よみ])","yomi":"(right 전체를 히라가나로)","explain_ko":""},"ko_intent":null|"translate"|"question","suggest_ja":"(한자마다 漢字[よみ])","suggest_yomi":"(suggest_ja 전체를 히라가나로)","ko_answer":"","goals_done":[]}`;
 }
 
 // news: 최근 소식을 찾아서 먼저 들려주는 대화
@@ -152,7 +152,7 @@ ${search ? '- 답이 최근 소식이거나 사실 확인이 필요하면 web_se
 - 쉬운 말로 풀 수 없을 만큼 전문적이거나 복잡한 주제(예: 자세한 법률·의료·경제 이론)면 억지로 답하지 않는다. reply_ja에 여기서 이야기하기에는 조금 어렵다고 쉬운 일본어로 말하고 관련된 쉬운 질문을 하나 건넨다. 이때 too_hard를 true로 한다.
 
 반드시 아래 JSON 하나만 출력:
-{"reply_ja":"","reply_ko":"(reply_ja의 한국어 번역)","correction":null|{"wrong":"","right":"","explain_ko":""},"ko_intent":null|"translate"|"question"|"topic"|"talk","suggest_ja":"","ko_answer":"","too_hard":false}`;
+{"reply_ja":"","reply_ko":"(reply_ja의 한국어 번역)","correction":null|{"wrong":"","right":"(한자마다 漢字[よみ])","yomi":"(right 전체를 히라가나로)","explain_ko":""},"ko_intent":null|"translate"|"question"|"topic"|"talk","suggest_ja":"(한자마다 漢字[よみ])","suggest_yomi":"(suggest_ja 전체를 히라가나로)","ko_answer":"","too_hard":false}`;
 }
 
 export async function conversationTurn({ apiKey, model, system, history, tag, search }) {
