@@ -483,6 +483,7 @@ function resultHTML(r) {
     <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b></div>
     ${r.alt ? '<div class="small alt-ok">👍 이 표현도 맞아요! 위는 수업에서 쓴 문장이에요.</div>' : ''}
     ${r.grade !== 'ok' && r.expKana.startsWith('ううん') ? '<div class="small">💡 ううん은 가운데를 낮췄다가 다시 올려요 (높-낮-높). 앞부분이 안 잡히면 ううん 뒤에서 잠깐 쉬어 보세요.</div>' : ''}
+    ${r.hourMiss ? '<div class="small">⚠️ 시각이 달라요. 숫자를 다시 확인하세요.</div>' : ''}
     ${r.specialMiss ? '<div class="small">⚠️ 장음(ー)·촉음(っ) 길이를 확인하세요. 한 박자 차이로 다른 단어가 돼요.</div>' : ''}
     ${r.grade !== 'ok' ? `<div class="kana">목표 발음: ${kana} <span class="muted">(빨간 글자를 확인)</span></div>` : ''}`;
 }

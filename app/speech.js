@@ -9,7 +9,7 @@ export function toSurface(src) { return src.replace(RUBY_RE, '$1'); }
 export function toReading(src) { return src.replace(RUBY_RE, '$2'); }
 // 읽어주기용: 음성 엔진이 한자를 다른 음으로 읽는 경우(十→じゅう, 歯→し, 明日→あす)는 가나로 바꿔서 읽힘
 const TTS_KANA = {
-  '十[とお]': 'とお', '二十歳[はたち]': 'はたち', '明日[あした]': 'あした', '何[なん]': 'なん', '何[なに]': 'なに',
+  '十[とお]': 'とお', '二十歳[はたち]': 'はたち', '明日[あした]': 'あした', '何[なん]': 'なん', '何時[なんじ]': 'なんじ', '四時[よじ]': 'よじ', '七時[しちじ]': 'しちじ', '七時半[しちじはん]': 'しちじはん', '九時[くじ]': 'くじ', '何[なに]': 'なに',
   '歯[は]': 'ハ', '手[て]': 'テ', '人[ひと]': 'ひと', '一人[ひとり]': 'ひとり', '来[こ]': 'こ', '後[うし]': 'うし', '上[うえ]': 'うえ', '下[した]': 'した',
 };
 export function toSpeech(src) {
@@ -50,9 +50,19 @@ export function registerReadings(texts) {
     }
   }
 }
+// 시각은 인식기가 숫자로 적음: 9時 → くじ, 7:30 → しちじはん
+const HOURS = ['', 'いちじ', 'にじ', 'さんじ', 'よじ', 'ごじ', 'ろくじ', 'しちじ', 'はちじ', 'くじ', 'じゅうじ', 'じゅういちじ', 'じゅうにじ'];
+const kanaHours = s => s.normalize('NFKC')
+  .replace(/(^|[^\d:])(1[0-2]|[1-9]):([03])0(?!\d)/g, (m, p, h, t) => p + h + '時' + (t === '3' ? '半' : ''))
+  .replace(/(^|\D)(1[0-2]|[1-9])時(間?)/g, (m, p, h, k) => p + HOURS[h] + (k && 'かん'))
+  .replace(/(じ|時)半/g, '$1はん');
+// 문장에 나온 시각의 숫자들 (七時·7時·7:30 → 7)
+const hoursIn = s => [...s.normalize('NFKC').matchAll(/(\d{1,2})(?=時(?!間)|:[0-5]\d)|(十[一二]|[一二三四五六七八九十])(?=時(?!間))/g)]
+  .map(m => m[1] ? +m[1] : { 十一: 11, 十二: 12 }[m[2]] ?? '〇一二三四五六七八九十'.indexOf(m[2])).join();
 let sortedKeys = null;
 // 인식 문장 → 토큰: {c: 가나 한 글자} / {r: [읽기 후보]} (아는 한자) / {k: 글자 수} (모르는 한자 덩어리)
 function tokenize(text) {
+  text = kanaHours(text);
   for (const [k, v] of Object.entries(DIGIT_COUNTERS)) text = text.split(k).join(v);
   if (!sortedKeys || sortedKeys.length !== READINGS.size) sortedKeys = [...READINGS.keys()].sort((a, b) => b.length - a.length);
   const t = [];
@@ -192,7 +202,11 @@ export function scoreAttempt(target, alternatives, threshold = 0.85) {
     count(expKana, /ー/g) !== count(best.gotKana, /ー/g) ||
     count(expKana, /っ/g) !== count(best.gotKana, /っ/g));
   if (specialMiss && grade === 'ok') grade = 'close';
-  return { score: best.score, heard: best.heard, gotKana: best.gotKana, expKana, marks, grade, specialMiss };
+  // 시각을 다른 숫자로 말하면(7시→8시) 글자는 비슷해도 OK를 주지 않음
+  const wantH = hoursIn(toSurface(target)), gotH = hoursIn(best.heard);
+  const hourMiss = !!wantH && !!gotH && wantH !== gotH;
+  if (hourMiss && grade === 'ok') grade = 'close';
+  return { score: best.score, heard: best.heard, gotKana: best.gotKana, expKana, marks, grade, specialMiss, hourMiss };
 }
 
 // 패턴(must 그룹) 포함 여부 검사
