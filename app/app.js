@@ -1,6 +1,10 @@
-import { LEVEL1, UPCOMING } from './lessons-l1.js';
+import { LEVEL1 } from './lessons-l1.js';
 import { LEVEL2 } from './lessons-l2.js';
 import { LEVEL3 } from './lessons-l3.js';
+import { LEVEL4 } from './lessons-l4.js';
+import { LEVEL5 } from './lessons-l5.js';
+import { LEVEL6 } from './lessons-l6.js';
+import { LEVEL7 } from './lessons-l7.js';
 import { EXTRA } from './lessons-extra.js';
 import { FORMS, FORM_LINKS, GROUP_VERBS } from './forms.js';
 import { TESTS, linesOf } from './tests.js';
@@ -57,7 +61,8 @@ setUsageHook((model, u, tag) => {
 const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${usd * 1450 < 10 ? (usd * 1450).toFixed(1) : Math.round(usd * 1450).toLocaleString()}원)`;
 
 // ---------- 수업 데이터 정리 ----------
-const LEVELS = [LEVEL1, LEVEL2, LEVEL3];
+const LEVELS = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7];
+const levelClosed = id => store.ui['closed' + id] ?? id >= 4; // 레벨 4부터는 처음에 접어 둠
 const ALL = LEVELS.flatMap(L => L.lessons.map(l => Object.assign(l, { level: L.id })));
 const lessonNum = l => LEVELS[l.level - 1].lessons.indexOf(l) + 1;
 // 제목 예문: |는 줄을 바꿔도 되는 자리, {}는 그 과의 구문 (색을 다르게)
@@ -506,7 +511,7 @@ function homeScreen() {
     </div>
     ${LEVELS.map(L => {
       const doneN = L.lessons.filter(l => store.progress[l.id]?.done).length;
-      const closed = store.ui['closed' + L.id];
+      const closed = levelClosed(L.id);
       return `<button class="level-head" data-level="${L.id}" aria-expanded="${!closed}"><h2>${escapeHTML(L.title)} <span class="muted small">${doneN}/${L.lessons.length}</span></h2><span class="fold ${closed ? 'closed' : ''}">${closed ? `수업 ${L.lessons.length}개 보기 ▾` : '접기 ▴'}</span></button>
     <div class="progress"><div style="width:${(doneN / L.lessons.length) * 100}%"></div></div>
     <p class="muted small">${escapeHTML(L.desc)}</p>
@@ -527,8 +532,6 @@ function homeScreen() {
       }).join('')}
     </div>`;
     }).join('')}
-    <h2 class="mt">다음 레벨</h2>
-    ${UPCOMING.filter(u => u.id > LEVELS.length).map(u => `<div class="card locked"><b>🔒 ${escapeHTML(u.title)}</b><div class="muted small">${escapeHTML(u.desc)}</div></div>`).join('')}
   `);
   $('#toReview').onclick = () => go('review');
   $('#toCall').onclick = () => go('call');
@@ -536,8 +539,8 @@ function homeScreen() {
   $('#toVocab').onclick = () => go('vocab');
   $('#toForms').onclick = () => go('forms/te');
   $$('.level-head').forEach(b => b.onclick = () => {
-    const k = 'closed' + b.dataset.level;
-    store.ui[k] = !store.ui[k]; save(); keepScroll(homeScreen);
+    const id = Number(b.dataset.level);
+    store.ui['closed' + id] = !levelClosed(id); save(); keepScroll(homeScreen);
   });
   $$('.lesson-item').forEach(b => b.onclick = () => go(`lesson/${b.dataset.id}/${store.lastStep[b.dataset.id] || 0}`));
   $$('.test-btn').forEach(b => b.onclick = e => { e.stopPropagation(); go('test/' + b.dataset.test); });
@@ -599,7 +602,7 @@ function lessonScreen(id, step) {
       <div class="small hero-label">${lessonLabel(lesson)} · 이번 과에서 배울 구문</div>
       ${lesson.ex ? `<h1 class="ex">${exHTML(lesson.ex)}</h1><div class="hero-pat">${escapeHTML(lesson.pattern)}</div>` : `<h1>${escapeHTML(lesson.pattern)}</h1>`}
       <div class="hero-ko">${escapeHTML(lesson.ko)} <span class="muted small">· ${escapeHTML(lesson.title)}</span></div>
-      ${lesson.parts ? `<div class="parts">${lesson.parts.map(([a, b]) => `<span class="part"><b>${escapeHTML(a)}</b><small>${escapeHTML(b)}</small></span>`).join('<span class="plus">+</span>')}</div>` : ''}
+      ${lesson.parts ? `<div class="parts">${lesson.parts.map(([a, b]) => `<span class="part"><b>${toRubyHTML(a)}</b><small>${toRubyHTML(b)}</small></span>`).join('<span class="plus">+</span>')}</div>` : ''}
     </div>
     <div id="lprog" class="lprog" data-lid="${lesson.id}">${lessonProgressHTML(lesson)}</div></div>`;
   let body = '';
@@ -613,7 +616,7 @@ function lessonScreen(id, step) {
       <p class="guide">🔊를 누르면 발음과 함께 뜻이 나와요. 예문 아래 📌에 그 문장의 구문 분석이 있어요.<br>🗣 연습은 점수·기록 없이 몇 번이든, 🎤 채점은 진도와 오답 노트에 기록돼요.</p>
       ${lesson.examples.map(exampleBlock).join('')}
       <div class="card"><h3>이번 과 핵심 정리</h3>
-        ${lesson.points.map(([h, t]) => `<p><b>${escapeHTML(h)}</b> — ${rubyInHTML(t)}</p>`).join('')}
+        ${lesson.points.map(([h, t]) => `<p><b>${toRubyHTML(h)}</b> — ${rubyInHTML(t)}</p>`).join('')}
         ${FORM_LINKS[id] ? `<div class="form-links"><span class="small muted">이 활용을 더 연습하려면</span>${FORM_LINKS[id].map(k => `<button class="btn" data-form="${k}">🔁 ${escapeHTML(FORMS.find(f => f.id === k).title)} 연습하기</button>`).join('')}</div>` : ''}</div>
       ${pastDialogs.length ? `<details class="card past"><summary><b>📚 지난 과 대화 모음 (${pastDialogs.length}편)</b></summary>
         ${pastDialogs.map(({ e, l }) => dialogBlock(e.lines, { idx: `${lessonNum(l)}과 · `, note: e.note })).join('')}</details>` : ''}`;
@@ -1009,7 +1012,7 @@ function groupQuiz(f) {
   let score = 0;
   const missed = [];
   const head = `<h1>🔁 활용 연습</h1>
-    <div class="stepper">${FORMS.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-f="${x.id}">${x.title}</button>`).join('')}</div>`;
+    <div class="stepper wrap">${FORMS.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-f="${x.id}">${x.title}</button>`).join('')}</div>`;
   const bindTabs = () => $$('.stepper [data-f]').forEach(b => b.onclick = () => go('forms/' + b.dataset.f));
   const show = i => {
     if (i >= qs.length) {
@@ -1061,7 +1064,7 @@ function formsScreen(fid) {
   const order = f.items.map((x, i) => i).sort((a, b) => (a * 7) % f.items.length - (b * 7) % f.items.length);
   const shown = order.slice(page * FORM_PAGE, page * FORM_PAGE + FORM_PAGE).map(i => f.items[i]);
   render(`<h1>🔁 활용 연습</h1>
-    <div class="stepper">${FORMS.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-f="${x.id}">${x.title}</button>`).join('')}</div>
+    <div class="stepper wrap">${FORMS.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-f="${x.id}">${x.title}</button>`).join('')}</div>
     <div class="card rules rules-${f.id}"><h3>${f.head || f.title + ' 만들기'} <span class="muted small">${f.sub}</span></h3>
       ${rulesHTML(f.rules)}</div>
     <p class="guide">회색 줄의 원래 형태를 보고 바꿔서 말해 보세요. 오른쪽 위는 그 단어에 쓰는 규칙이에요. 모르면 "정답 보기", 틀리면 정답을 들려줘요.</p>
