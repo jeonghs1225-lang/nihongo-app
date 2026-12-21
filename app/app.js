@@ -1,10 +1,4 @@
-import { LEVEL1 } from './lessons-l1.js';
-import { LEVEL2 } from './lessons-l2.js';
-import { LEVEL3 } from './lessons-l3.js';
-import { LEVEL4 } from './lessons-l4.js';
-import { LEVEL5 } from './lessons-l5.js';
-import { LEVEL6 } from './lessons-l6.js';
-import { LEVEL7 } from './lessons-l7.js';
+import { LEVELS } from './levels.js';
 import { EXTRA } from './lessons-extra.js';
 import { FORMS, FORM_LINKS, GROUP_VERBS } from './forms.js';
 import { TESTS, linesOf } from './tests.js';
@@ -61,8 +55,7 @@ setUsageHook((model, u, tag) => {
 const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${usd * 1450 < 10 ? (usd * 1450).toFixed(1) : Math.round(usd * 1450).toLocaleString()}원)`;
 
 // ---------- 수업 데이터 정리 ----------
-const LEVELS = [LEVEL1, LEVEL2, LEVEL3, LEVEL4, LEVEL5, LEVEL6, LEVEL7];
-const levelClosed = id => store.ui['closed' + id] ?? id >= 4; // 레벨 4부터는 처음에 접어 둠
+const levelClosed = id => store.ui['fold' + id] ?? id >= 4; // 레벨 4부터는 처음에 접어 둠
 const ALL = LEVELS.flatMap(L => L.lessons.map(l => Object.assign(l, { level: L.id })));
 const lessonNum = l => LEVELS[l.level - 1].lessons.indexOf(l) + 1;
 // 제목 예문: |는 줄을 바꿔도 되는 자리, {}는 그 과의 구문 (색을 다르게)
@@ -540,7 +533,7 @@ function homeScreen() {
   $('#toForms').onclick = () => go('forms/te');
   $$('.level-head').forEach(b => b.onclick = () => {
     const id = Number(b.dataset.level);
-    store.ui['closed' + id] = !levelClosed(id); save(); keepScroll(homeScreen);
+    store.ui['fold' + id] = !levelClosed(id); save(); keepScroll(homeScreen);
   });
   $$('.lesson-item').forEach(b => b.onclick = () => go(`lesson/${b.dataset.id}/${store.lastStep[b.dataset.id] || 0}`));
   $$('.test-btn').forEach(b => b.onclick = e => { e.stopPropagation(); go('test/' + b.dataset.test); });
@@ -1358,7 +1351,7 @@ function callRoom(conv) {
   const search = !R && S().webSearch;
   const news = conv.kind === 'news' || (!conv.kind && conv.topic === '요즘 이슈·뉴스');
   const system = () => R ? roleplaySystem({ rp: R, index: rp.step, patterns, done: rp.done[rp.step] })
-    : conversationSystem({ topic: conv.seed || conv.topic, patterns, casual: learned.some(l => l.level >= 3), search, news });
+    : conversationSystem({ topic: conv.seed || conv.topic, patterns, casual: learned.some(l => l.level >= 4), search, news });
   let busy = false;
   let ended = false;
 
