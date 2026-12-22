@@ -1,5 +1,6 @@
 // 음성 엔진: TTS(읽어주기) + 음성인식 + 발음 비교
 // 일본어(ja-JP)가 항상 기본. 한국어(ko-KR)는 명시적으로 요청할 때만.
+import { YOMI, numberAt } from './yomi.js';
 
 // ---------- 루비 표기 처리 ----------
 const RUBY_RE = /([一-鿿々]+)\[([^\]]+)\]/g;
@@ -11,9 +12,12 @@ export function toReading(src) { return src.replace(RUBY_RE, '$2'); }
 const TTS_KANA = {
   '十[とお]': 'とお', '二十歳[はたち]': 'はたち', '明日[あした]': 'あした', '何[なん]': 'なん', '何時[なんじ]': 'なんじ', '四時[よじ]': 'よじ', '七時[しちじ]': 'しちじ', '七時半[しちじはん]': 'しちじはん', '九時[くじ]': 'くじ', '何[なに]': 'なに',
   '歯[は]': 'ハ', '手[て]': 'テ', '人[ひと]': 'ひと', '一人[ひとり]': 'ひとり', '来[こ]': 'こ', '後[うし]': 'うし', '上[うえ]': 'うえ', '下[した]': 'した',
+  '辛[から]': 'から', '方[ほう]': 'ほう', '何月[なんがつ]': 'なんがつ', '何日[なんにち]': 'なんにち',
 };
+// 숫자로 시작하는 날짜·시각·개수는 모두 가나로 읽힘 (음성 엔진이 十二月을 じゅうにつき로 읽음)
+const NUM_WORD = /^[一二三四五六七八九十]+(月|日|日間|時|時半|時間|分|分前|人|回|冊|枚|月.+|時.+分)$/;
 export function toSpeech(src) {
-  return toSurface(src.replace(RUBY_RE, (m) => TTS_KANA[m] ?? m));
+  return toSurface(src.replace(RUBY_RE, (m, k, r) => TTS_KANA[m] ?? (NUM_WORD.test(k) ? r : m)));
 }
 export function toRubyHTML(src) {
   return escapeHTML(src).replace(RUBY_RE, '<ruby>$1<rt>$2</rt></ruby>');
@@ -33,43 +37,52 @@ const DICT = new Map(Object.entries({
   済みません: 'すみません', 初めまして: 'はじめまして', 宜しく: 'よろしく', 其れ: 'それ', 此れ: 'これ',
   一: 'いち', 二: 'に', 三: 'さん', 四: 'よん', 五: 'ご', 十: 'じゅう', 円: 'えん', 中: 'なか', 後ろ: 'うしろ',
 }));
-const DIGIT_COUNTERS = { '1つ': 'ひとつ', '2つ': 'ふたつ', '3つ': 'みっつ', '4つ': 'よっつ', '5つ': 'いつつ', '6つ': 'むっつ', '7つ': 'ななつ', '8つ': 'やっつ', '9つ': 'ここのつ', '六つ': 'むっつ', '七つ': 'ななつ', '八つ': 'やっつ', '九つ': 'ここのつ', '一つ': 'ひとつ', '二つ': 'ふたつ', '三つ': 'みっつ', '四つ': 'よっつ', '五つ': 'いつつ' };
 
-// 한 한자에 읽기가 여러 개일 수 있음 (何 = なに/なん, 中 = なか/じゅう)
+// 한 한자에 읽기가 여러 개일 수 있음 (何 = なに/なん, 方 = ほう/かた). 나머지 읽기는 yomi.js
 const READINGS = new Map([...DICT].map(([k, v]) => [k, [v]]));
-READINGS.set('何', ['なに', 'なん']); READINGS.set('中', ['なか', 'じゅう', 'ちゅう']); READINGS.set('一', ['いち', 'ひと']);
-READINGS.set('寿司', ['すし']); READINGS.set('難', ['むずか']); READINGS.set('何時', ['いつ', 'なんじ']);
+function addReading(k, r) {
+  const list = READINGS.get(k) || [];
+  if (!list.includes(r)) READINGS.set(k, [...list, r]);
+}
+for (const [k, list] of YOMI) list.forEach(r => addReading(k, r));
 
 // 수업 데이터의 漢字[よみ]를 모두 사전에 등록
 export function registerReadings(texts) {
   for (const t of texts) {
     for (const m of t.matchAll(RUBY_RE)) {
       const [, k, r] = m;
-      const list = READINGS.get(k) || [];
-      if (!list.includes(r)) READINGS.set(k, [...list, r]);
+      addReading(k, r);
     }
   }
 }
-// 시각은 인식기가 숫자로 적음: 9時 → くじ, 7:30 → しちじはん
-const HOURS = ['', 'いちじ', 'にじ', 'さんじ', 'よじ', 'ごじ', 'ろくじ', 'しちじ', 'はちじ', 'くじ', 'じゅうじ', 'じゅういちじ', 'じゅうにじ'];
-const kanaHours = s => s.normalize('NFKC')
-  .replace(/(^|[^\d:])(1[0-2]|[1-9]):([03])0(?!\d)/g, (m, p, h, t) => p + h + '時' + (t === '3' ? '半' : ''))
-  .replace(/(^|\D)(1[0-2]|[1-9])時(間?)/g, (m, p, h, k) => p + HOURS[h] + (k && 'かん'))
-  .replace(/(じ|時)半/g, '$1はん');
-// 문장에 나온 시각의 숫자들 (七時·7時·7:30 → 7)
-const hoursIn = s => [...s.normalize('NFKC').matchAll(/(\d{1,2})(?=時(?!間)|:[0-5]\d)|(十[一二]|[一二三四五六七八九十])(?=時(?!間))/g)]
-  .map(m => m[1] ? +m[1] : { 十一: 11, 十二: 12 }[m[2]] ?? '〇一二三四五六七八九十'.indexOf(m[2])).join();
+// 문장에 나온 숫자(12月 → 月:12)와 요일(火). 다른 숫자나 요일로 말했는지 확인할 때 씀
+function numbersIn(s) {
+  s = s.normalize('NFKC');
+  const out = [];
+  for (let i = 0; i < s.length; i++) {
+    const x = numberAt(s, i);
+    if (x) { if (x.unit) out.push([x.unit, x.n]); i += x.len - 1; }
+    else if (/^[月火水木金土日]曜/.test(s.slice(i))) out.push(['曜', s[i]]);
+  }
+  return out;
+}
+const numberDiffers = (want, got) => want.some(([u, n]) => got.some(x => x[0] === u) && !got.some(x => x[0] === u && x[1] === n));
 let sortedKeys = null;
 // 인식 문장 → 토큰: {c: 가나 한 글자} / {r: [읽기 후보]} (아는 한자) / {k: 글자 수} (모르는 한자 덩어리)
 function tokenize(text) {
-  text = kanaHours(text);
-  for (const [k, v] of Object.entries(DIGIT_COUNTERS)) text = text.split(k).join(v);
+  text = text.normalize('NFKC');
   if (!sortedKeys || sortedKeys.length !== READINGS.size) sortedKeys = [...READINGS.keys()].sort((a, b) => b.length - a.length);
   const t = [];
   let i = 0;
-  outer: while (i < text.length) {
+  while (i < text.length) {
+    const num = numberAt(text, i), key = sortedKeys.find(k => text.startsWith(k, i));
+    // 숫자 표현(12月, 十二月)과 사전의 낱말 중 긴 쪽. 길이가 같으면 읽기를 합침 (一日 = いちにち/ついたち)
+    if (num && (!key || num.len >= key.length)) {
+      const same = key && key.length === num.len ? READINGS.get(key) : [];
+      t.push({ r: [...new Set([...same, ...num.readings])].map(normalize) }); i += num.len; continue;
+    }
+    if (key) { t.push({ r: READINGS.get(key).map(normalize) }); i += key.length; continue; }
     if (KANJI.test(text[i])) {
-      for (const k of sortedKeys) if (text.startsWith(k, i)) { t.push({ r: READINGS.get(k).map(normalize) }); i += k.length; continue outer; }
       if (t.length && t[t.length - 1].k) t[t.length - 1].k++; else t.push({ k: 1 });
       i++; continue;
     }
@@ -202,9 +215,8 @@ export function scoreAttempt(target, alternatives, threshold = 0.85) {
     count(expKana, /ー/g) !== count(best.gotKana, /ー/g) ||
     count(expKana, /っ/g) !== count(best.gotKana, /っ/g));
   if (specialMiss && grade === 'ok') grade = 'close';
-  // 시각을 다른 숫자로 말하면(7시→8시) 글자는 비슷해도 OK를 주지 않음
-  const wantH = hoursIn(toSurface(target)), gotH = hoursIn(best.heard);
-  const hourMiss = !!wantH && !!gotH && wantH !== gotH;
+  // 숫자나 요일을 다르게 말하면(7시→8시, 화요일→목요일) 글자는 비슷해도 OK를 주지 않음
+  const hourMiss = numberDiffers(numbersIn(toSurface(target)), numbersIn(best.heard));
   if (hourMiss && grade === 'ok') grade = 'close';
   return { score: best.score, heard: best.heard, gotKana: best.gotKana, expKana, marks, grade, specialMiss, hourMiss };
 }

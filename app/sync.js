@@ -5,7 +5,7 @@ const API = 'https://api.github.com';
 const FILE = 'nihongo-data.json';
 const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests'];
 
-let ctx = null;          // { store, save(fromSync), token(), onChanged() }
+let ctx = null;          // { store, save(fromSync), token(), fix(data), onChanged() }
 let timer = null, busy = false;
 export const syncStatus = { last: 0, error: '' };
 
@@ -98,6 +98,7 @@ export async function syncNow({ retried = false } = {}) {
     }
     const before = JSON.stringify(pick(ctx.store));
     const merged = remote ? merge(pick(ctx.store), remote) : pick(ctx.store);
+    if (ctx.fix) ctx.fix(merged);
     Object.assign(ctx.store, merged);
     const content = JSON.stringify({ ...merged, savedAt: Date.now() });
     if (id) await gh('/gists/' + id, { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content } } }) });

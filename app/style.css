@@ -114,7 +114,7 @@ details summary { cursor: pointer; color: var(--muted); }
 
 /* 예문 분석 · 대화 · 뜻 숨기기 */
 .note { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg); font-size: .92rem; line-height: 1.7; }
-.card.dialog { padding-top: 30px; }
+.card.dialog { padding-top: 48px; }
 .card.dialog > .idx { position: absolute; top: 10px; left: 14px; color: var(--muted); font-size: .8rem; }
 .sentence.line { border: 0; border-bottom: 1px dashed var(--line); border-radius: 0; margin: 0; padding: 10px 0; }
 .jp-row { display: flex; gap: 10px; align-items: flex-start; }
@@ -169,7 +169,7 @@ textarea { font: inherit; width: 100%; padding: 10px; border: 1px solid var(--li
 .wstar { border: 0; background: none; font-size: 1rem; color: #c9a227; padding: 0 0 0 4px; cursor: pointer; }
 .chip.kanji.wchip { display: inline-flex; flex-direction: row; width: auto; }
 .card.dialog { position: relative; }
-.dstar { position: absolute; top: 6px; right: 8px; color: #c9a227; }
+.dstar { position: absolute; z-index: 1; top: 6px; right: 8px; color: #c9a227; } /* 첫 줄 카드에 가려지지 않게 위로 */
 .dstar.on, .btn.star.on { background: #fff6d6; border-color: #e8c95a; }
 @media (prefers-color-scheme: dark) { .dstar.on, .btn.star.on { background: #3a3218; } }
 details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10px; }
@@ -257,6 +257,7 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 /* 13차: 수업 → 활용 연습 바로가기 */
 .form-links { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .form-links .small { flex: 0 0 100%; }
 .rules-adj .rule td { padding-right: 6px; } .rules-adj .rule td:first-child:not([colspan]) { width: 20%; white-space: nowrap; } .rules-adj .rule td.ex { white-space: nowrap; }
+.lesson-back { margin: 0 0 12px; }
 .stepper.wrap { flex-wrap: wrap; gap: 6px 4px; }
 
 /* 14차: 제목 속 구문 색, 홈 테스트 버튼, 볼륨 */

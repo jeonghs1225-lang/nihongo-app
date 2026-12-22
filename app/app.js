@@ -304,6 +304,27 @@ function vocabSrc(w, r, lid) {
 }
 // 예전 형식(ex 하나) → srcs로 옮기면서 예문을 새 기준으로 다시 찾음
 // 표기만 다르게 두 번 저장된 같은 단어는 하나로 합침
+// 수업 문장의 표기가 바뀌면(いちばん → 一番) 예전 표기로 저장된 기록을 새 표기로 옮김. 소리가 같은 문장끼리 이음.
+// 동기화할 때는 합친 결과를 올리기 전에 부름 (안 그러면 예전 표기가 계속 되돌아옴)
+const curByRead = new Map(ALL.map(l => { const it = lessonItems(l); return [l.id, new Map([...it.ex, ...it.follow, ...it.drills, ...(TESTS[l.id] || []).flat().flatMap(x => linesOf(x).map(y => ({ jp: y[1] })))].map(x => [toReading(x.jp), x.jp]))]; }));
+const RESPELLED = { おもしろい: '面白[おもしろ]い', むずかしい: '難[むずか]しい', からい: '辛[から]い', ほしい: '欲[ほ]しい', いす: '椅子[いす]', すし: '寿司[すし]', となり: '隣[となり]', つくえ: '机[つくえ]', めがね: '眼鏡[めがね]', かぎ: '鍵[かぎ]', めがねをかける: '眼鏡[めがね]をかける' };
+function fixSpelling(d) {
+  const now = (lid, jp) => curByRead.get(lid)?.get(toReading(jp)) || jp;
+  for (const [lid, m] of Object.entries(d.stats || {})) for (const jp of Object.keys(m)) {
+    const to = now(lid, jp); if (to === jp) continue;
+    const a = m[jp], b = m[to]; delete m[jp];
+    m[to] = b ? { n: Math.max(a.n, b.n), ok: Math.max(a.ok, b.ok) } : a;
+  }
+  for (const lid of Object.keys(d.heard || {})) d.heard[lid] = [...new Set(d.heard[lid].map(jp => now(lid, jp)))];
+  for (const c of d.cards || []) c.jp = now(lessonIdOfCard(c.id), c.jp);
+  const words = new Set();
+  d.vocab = (d.vocab || []).map(x => ({ ...x, w: RESPELLED[x.w] || x.w, srcs: x.srcs?.map(s => ({ ...s, jp: now(s.lid, s.jp || '') })) })).filter(x => !words.has(x.w) && words.add(x.w));
+  const seen = new Set();
+  d.saved = (d.saved || []).map(x => !x.lid ? x : x.dialog
+    ? (dl => ({ ...x, dialog: dl, jp: dialogKey(dl) }))(x.dialog.map(([sp, jp, ko]) => [sp, now(x.lid, jp), ko]))
+    : { ...x, jp: now(x.lid, x.jp) }).filter(x => !seen.has(x.jp) && seen.add(x.jp));
+}
+fixSpelling(store); save();
 function fixVocab() {
   store.vocab.forEach(v => { if (!v.srcs) { v.srcs = [vocabSrc(v.w, v.r, v.lid)]; delete v.ex; } });
   const keep = [];
@@ -374,7 +395,7 @@ function sentenceCard(jp, ko, { hideJp = false, idx = '', hint = null, koMode = 
   return `<div class="card sentence ${sp ? 'line' : ''}" data-jp="${escapeHTML(jp)}" data-ko="${escapeHTML(ko)}" data-sp="${sp}" data-ctx="${escapeHTML(ctx)}" data-kind="${kind}">
     ${idx !== '' ? `<span class="idx">${idx}</span>` : ''}
     ${ctx ? `<div class="ctx muted small">${escapeHTML(ctx)}</div>` : ''}
-    <div class="jp-row">${sp ? `<span class="sp sp-${sp}">${sp}</span>` : ''}<div class="jp ${hideJp ? 'hidden-jp' : ''}">${(kind === 'ex' && coreHTML(jp, { toSurface, toRubyHTML })) || toRubyHTML(jp)}</div></div>
+    <div class="jp-row">${sp ? `<span class="sp sp-${sp}">${sp}</span>` : ''}<div class="jp ${hideJp ? 'hidden-jp' : ''}">${((kind === 'ex' || kind === 'follow') && coreHTML(jp, { toSurface, toRubyHTML })) || toRubyHTML(jp)}</div></div>
     <div class="ko">${koPh ? `<span class="ko-ph">${koPh}</span><span class="ko-txt" hidden>${koRuby ? toRubyHTML(ko) : escapeHTML(ko)}</span>` : koRuby ? `<span class="cue">${toRubyHTML(ko)}</span>` : escapeHTML(ko)}</div>
     ${hint ? `<div class="chips hint-chips" hidden>${hint.map(([w, m]) => `<button class="chip" data-say="${escapeHTML(toReading(w))}">${toRubyHTML(w)} <small>${escapeHTML(m)}</small></button>`).join('')}</div>` : ''}
     <div class="row">
@@ -481,7 +502,7 @@ function resultHTML(r) {
     <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b></div>
     ${r.alt ? '<div class="small alt-ok">👍 이 표현도 맞아요! 위는 수업에서 쓴 문장이에요.</div>' : ''}
     ${r.grade !== 'ok' && r.expKana.startsWith('ううん') ? '<div class="small">💡 ううん은 가운데를 낮췄다가 다시 올려요 (높-낮-높). 앞부분이 안 잡히면 ううん 뒤에서 잠깐 쉬어 보세요.</div>' : ''}
-    ${r.hourMiss ? '<div class="small">⚠️ 시각이 달라요. 숫자를 다시 확인하세요.</div>' : ''}
+    ${r.hourMiss ? '<div class="small">⚠️ 숫자나 요일이 달라요. 다시 확인하세요.</div>' : ''}
     ${r.specialMiss ? '<div class="small">⚠️ 장음(ー)·촉음(っ) 길이를 확인하세요. 한 박자 차이로 다른 단어가 돼요.</div>' : ''}
     ${r.grade !== 'ok' ? `<div class="kana">목표 발음: ${kana} <span class="muted">(빨간 글자를 확인)</span></div>` : ''}`;
 }
@@ -530,7 +551,7 @@ function homeScreen() {
   $('#toCall').onclick = () => go('call');
   $('#toSaved').onclick = () => go('saved');
   $('#toVocab').onclick = () => go('vocab');
-  $('#toForms').onclick = () => go('forms/te');
+  $('#toForms').onclick = () => go('forms/' + (FORMS.some(f => f.id === store.ui.lastForm) ? store.ui.lastForm : FORMS[0].id));
   $$('.level-head').forEach(b => b.onclick = () => {
     const id = Number(b.dataset.level);
     store.ui['fold' + id] = !levelClosed(id); save(); keepScroll(homeScreen);
@@ -793,7 +814,7 @@ function lessonTestScreen(id) {
   speakTest({
     queue: shuffle(TESTS[id][set].map(x => ({ ...x, lid: id }))), title: `${lessonLabel(l)} 테스트 ${set + 1}세트`, pattern: l.pattern.includes('종합') ? '' : l.pattern,
     again: () => lessonTestScreen(id), againText: '다른 세트 풀기',
-    ...(fromLesson ? { exitText: '수업으로', exit: fromLesson.slice(1) } : { exitText: '홈으로', exit: '' }),
+    ...(fromLesson ? { exitText: '수업으로', exit: fromLesson.slice(1) } : { exitText: '수업 목록', exit: '' }),
     onFinish: (ok, n) => { store.tests[id] = { ok, n, at: Date.now(), set }; save(); },
   });
 }
@@ -846,11 +867,12 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
     if (i >= queue.length) {
       if (onFinish) onFinish(correct, queue.length);
       render(`<div class="card center"><div class="big-emoji">${correct === queue.length ? '🎉' : '✨'}</div><div class="muted small">${escapeHTML(title)}</div>${pat}<h2>${queue.length}문제 중 ${correct}개 OK</h2>
-        <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">${againText}</button><button class="btn" id="exit">${exitText}</button></div></div>
+        <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">${againText}</button><button class="btn" id="exit">${exitText}</button>${exit ? '<button class="btn" id="toList">수업 목록</button>' : ''}</div></div>
         ${missedHTML(missed)}`);
       bindMissed(missed, c => c.lid || null);
       if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, againText, exitText, exit, hints, pattern });
       $('#again').onclick = again; $('#exit').onclick = () => go(exit);
+      if (exit) $('#toList').onclick = () => go('');
       return;
     }
     const c = queue[i];
@@ -999,14 +1021,20 @@ function runQuiz(mode) {
 const rulesHTML = rules => rules.map(([h, rows]) => `<div class="rule"><div class="rule-h">${escapeHTML(h)}</div><table>${rows.map(([a, b, ex]) => b
   ? `<tr><td>${toRubyHTML(a)}</td><td class="to">→ <b>${toRubyHTML(b)}</b></td><td class="ex">${toRubyHTML(ex || '')}</td></tr>`
   : `<tr><td colspan="3">${toRubyHTML(a)}</td></tr>`).join('')}</table></div>`).join('');
+// 수업의 "연습하기" 버튼으로 들어온 경우: 보던 수업으로 돌아가는 버튼
+const lessonBackHTML = () => {
+  const l = lessonOf(fromLesson.split('/')[1]);
+  return l ? `<button class="btn wide lesson-back">← ${escapeHTML(lessonLabel(l))} 수업으로 돌아가기</button>` : '';
+};
+const bindLessonBack = () => $$('.lesson-back').forEach(b => b.onclick = () => go(fromLesson.slice(1)));
 // 동사 그룹 구분 퀴즈 (3지선다): 활용 연습의 "그룹 구분" 탭
 function groupQuiz(f) {
   const qs = shuffle(GROUP_VERBS).slice(0, 10);
   let score = 0;
   const missed = [];
-  const head = `<h1>🔁 활용 연습</h1>
+  const head = `<h1>🔁 활용 연습</h1>${lessonBackHTML()}
     <div class="stepper wrap">${FORMS.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-f="${x.id}">${x.title}</button>`).join('')}</div>`;
-  const bindTabs = () => $$('.stepper [data-f]').forEach(b => b.onclick = () => go('forms/' + b.dataset.f));
+  const bindTabs = () => { bindLessonBack(); $$('.stepper [data-f]').forEach(b => b.onclick = () => go('forms/' + b.dataset.f)); };
   const show = i => {
     if (i >= qs.length) {
       render(`${head}<div class="card center"><div class="big-emoji">${score === qs.length ? '🎉' : '📝'}</div><h2>${qs.length}문제 중 ${score}개 정답</h2>
@@ -1049,6 +1077,7 @@ function groupQuiz(f) {
 const FORM_PAGE = 8;
 function formsScreen(fid) {
   const f = FORMS.find(x => x.id === fid) || FORMS[0];
+  store.ui.lastForm = f.id; save();
   if (f.id === 'group') return groupQuiz(f);
   const key = 'formPage_' + f.id;
   const pages = Math.ceil(f.items.length / FORM_PAGE);
@@ -1056,13 +1085,14 @@ function formsScreen(fid) {
   // 섞인 순서는 고정: 세트를 다 돌면 모든 문제가 한 번씩 나옴
   const order = f.items.map((x, i) => i).sort((a, b) => (a * 7) % f.items.length - (b * 7) % f.items.length);
   const shown = order.slice(page * FORM_PAGE, page * FORM_PAGE + FORM_PAGE).map(i => f.items[i]);
-  render(`<h1>🔁 활용 연습</h1>
+  render(`<h1>🔁 활용 연습</h1>${lessonBackHTML()}
     <div class="stepper wrap">${FORMS.map(x => `<button class="${x.id === f.id ? 'on' : ''}" data-f="${x.id}">${x.title}</button>`).join('')}</div>
     <div class="card rules rules-${f.id}"><h3>${f.head || f.title + ' 만들기'} <span class="muted small">${f.sub}</span></h3>
       ${rulesHTML(f.rules)}</div>
-    <p class="guide">회색 줄의 원래 형태를 보고 바꿔서 말해 보세요. 오른쪽 위는 그 단어에 쓰는 규칙이에요. 모르면 "정답 보기", 틀리면 정답을 들려줘요.</p>
+    <p class="guide">${f.guide || '회색 줄의 원래 형태를 보고 바꿔서 말해 보세요. 오른쪽 위는 그 단어에 쓰는 규칙이에요. 모르면 "정답 보기", 틀리면 정답을 들려줘요.'}</p>
     ${shown.map(x => sentenceCard(x.jp, `${x.cue} — ${x.ko}`, { hideJp: true, idx: x.g, kind: 'form', noStar: true, koRuby: true })).join('')}
-    <button class="btn wide" id="moreForms">🔄 다른 ${FORM_PAGE}개 (${page + 1}/${pages}세트)</button>`);
+    <button class="btn wide" id="moreForms">🔄 다른 ${FORM_PAGE}개 (${page + 1}/${pages}세트)</button>${lessonBackHTML()}`);
+  bindLessonBack();
   $$('.stepper [data-f]').forEach(b => b.onclick = () => go('forms/' + b.dataset.f));
   $('#moreForms').onclick = () => { store.ui[key] = page + 1; save(); formsScreen(f.id); };
   bindSentenceCards({
@@ -1654,7 +1684,7 @@ function settingsScreen() {
 }
 
 // 동기화: 앱을 열 때·화면을 떠날 때·공부한 뒤 15초 후
-initSync({ store, save, token: () => S().ghToken, onChanged: () => {
+initSync({ store, save, token: () => S().ghToken, fix: fixSpelling, onChanged: () => {
   fixVocab();
   // 통화·설정·복습·시험 중이거나 질문 창이 열려 있으면 화면을 다시 그리지 않음 (하던 일이 끊김)
   if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|vquiz|forms)/.test(location.hash)) return;
