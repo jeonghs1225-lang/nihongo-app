@@ -10,6 +10,7 @@
 - `app/lessons-l1.js` – 정중체 수업 데이터 (`漢字[よみ]` 표기 → 후리가나 자동)
 - `app/lessons-l2.js` ~ `app/lessons-l7.js` – て형, 반말, N5 완성, N4 수업 데이터 (파일 이름은 처음 만들 때의 레벨, 지금 레벨은 levels.js)
 - `app/core.js` – 예문에서 굵게 보여줄 핵심 구문 위치
+- `app/points-ex.js` – 핵심 정리 항목마다 붙는 짧은 예문
 - `app/tests.js` – 과 테스트 문장 (과마다 새 문제 5~6개씩 2세트, 대화는 한 문제)
 - `app/roleplays.js` – 전화 회화 롤플레잉 상황 (순서, 할 일, 표현, 팁)
 - `app/hints.js` – 복습과 모은 문장 테스트의 단어 힌트 (한국어 단어 → 일본어 사전형)

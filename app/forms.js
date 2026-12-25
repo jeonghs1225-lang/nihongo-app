@@ -285,6 +285,13 @@ export const FORMS = [
   },
 ];
 
+// 화면에서 나눠 보여줄 두 묶음
+const NUMBERS = ['count', 'week', 'time', 'date'];
+export const FORM_CATS = [
+  { title: '🔢 숫자 · 날짜 말하기', forms: FORMS.filter(f => NUMBERS.includes(f.id)) },
+  { title: '✏️ 동사 · 형용사 모양 바꾸기', forms: FORMS.filter(f => !NUMBERS.includes(f.id)) },
+];
+
 // 수업 → 활용 연습 바로가기: 그 과의 구문을 만들 때 쓰는 활용
 export const FORM_LINKS = {
   'L1-05': ['count'], 'L1-08': ['masu'], 'L1-09': ['masu'], 'L1-11': ['adj'], 'L1-12': ['masu'], 'L1-13': ['adj'], 'L1-14': ['masu', 'adj'], 'L1-15': ['time', 'week', 'date'], 'L1-18': ['masu', 'time'],
