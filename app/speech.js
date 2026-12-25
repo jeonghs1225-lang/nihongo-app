@@ -79,15 +79,16 @@ function tokenize(text) {
     // 숫자 표현(12月, 十二月)과 사전의 낱말 중 긴 쪽. 길이가 같으면 읽기를 합침 (一日 = いちにち/ついたち)
     if (num && (!key || num.len >= key.length)) {
       const same = key && key.length === num.len ? READINGS.get(key) : [];
-      t.push({ r: [...new Set([...same, ...num.readings])].map(normalize) }); i += num.len; continue;
+      t.push({ r: [...new Set([...same, ...num.readings])].map(normalize), s: text.slice(i, i + num.len) }); i += num.len; continue;
     }
-    if (key) { t.push({ r: READINGS.get(key).map(normalize) }); i += key.length; continue; }
+    if (key) { t.push({ r: READINGS.get(key).map(normalize), s: key }); i += key.length; continue; }
     if (KANJI.test(text[i])) {
-      if (t.length && t[t.length - 1].k) t[t.length - 1].k++; else t.push({ k: 1 });
+      const p = t[t.length - 1];
+      if (p && p.k) { p.k++; p.s += text[i]; } else t.push({ k: 1, s: text[i] });
       i++; continue;
     }
-    const c = normalize(text[i++]);
-    for (const ch of c) t.push({ c: ch });
+    const s = text[i++];
+    [...normalize(s)].forEach((c, n) => t.push({ c, s: n ? '' : s }));
   }
   return t;
 }
@@ -146,7 +147,18 @@ function katakanaMask(target) {
   push(target.slice(last), true);
   return mask;
 }
-function alignKana(exp, tok, kata = []) {
+// 쉼표·마침표 자리(가나 위치). 여기서 쉬면 음성인식이 앞소리를 길게 적기도 함: 彼、来る → カレー来る
+function pausesOf(target) {
+  const at = new Set();
+  let n = 0;
+  for (const c of toReading(target)) { const k = normalize(c).length; if (!k && n) at.add(n); n += k; }
+  return at.add(n);
+}
+const VOWEL = {};
+['あかがさざただなはばぱまやらわゃぁ', 'いきぎしじちぢにひびぴみりぃ', 'うくぐすずつづぬふぶぷむゆるゅぅ', 'えけげせぜてでねへべぺめれぇ', 'おこごそぞとどのほぼぽもよろをょぉ']
+  .forEach((row, i) => [...row].forEach(c => VOWEL[c] = ['あ', 'い', 'う', 'えい', 'おう'][i]));
+const stretches = (prev, c) => c === 'ー' || c === 'っ' || !!VOWEL[prev]?.includes(c);
+function alignKana(exp, tok, kata = [], pauses = new Set()) {
   const n = exp.length, m = tok.length, INF = 1e9;
   const d = Array.from({ length: n + 1 }, () => Array(m + 1).fill(INF));
   const from = Array.from({ length: n + 1 }, () => Array(m + 1).fill(null));
@@ -158,6 +170,7 @@ function alignKana(exp, tok, kata = []) {
     if (j < m) {
       const t = tok[j];
       if (t.c !== undefined) {
+        if (i && pauses.has(i) && stretches(exp[i - 1], t.c)) relax(i, j + 1, cur, ['rest', i, j]); // 쉬면서 길어진 소리
         relax(i, j + 1, cur + 1, ['ins', i, j]);                          // 군더더기 글자
         if (i < n) relax(i + 1, j + 1, cur + (exp[i] === t.c ? 0 : 1), ['sub', i, j]);
       } else if (t.r) {                                                   // 아는 한자: 읽기 후보 중 하나와 비교
@@ -176,11 +189,15 @@ function alignKana(exp, tok, kata = []) {
   // 되짚어서 표시(marks)와 "들린 가나"를 만든다 (한자 덩어리 자리는 목표 가나로 채움)
   const marks = Array(n).fill('ok');
   let gotKana = '';
+  const ops = [];                    // 채점 이유(why.js)에 씀: 목표 a~b 자리에 무엇이 들렸는지
   let i = n, j = m;
   while (i > 0 || j > 0) {
     const f = from[i][j]; if (!f) break;
     const [op, pi, pj, ri] = f;
+    const t = op === 'del' ? null : tok[pj];
+    if (op !== 'rest') ops.unshift({ a: pi, b: i, ok: d[i][j] === d[pi][pj], got: !t ? '' : t.c ?? (op === 'rd' ? t.r[ri] : op === 'kan' ? exp.slice(pi, i) : t.r ? t.r[0] : ''), surf: t ? t.s : '' });
     if (op === 'del') marks[pi] = 'miss';
+    else if (op === 'rest') { /* 쉬면서 길어진 소리는 세지 않음 */ }
     else if (op === 'rd') { const rd = tok[pj].r[ri]; for (let x = 0; x < rd.length; x++) if (exp[pi + x] !== rd[x]) marks[pi + x] = 'miss'; gotKana = rd + gotKana; }
     else if (op === 'sub') { if (exp[pi] !== tok[pj].c) marks[pi] = 'miss'; gotKana = tok[pj].c + gotKana; }
     else if (op === 'kan') gotKana = exp.slice(pi, i) + gotKana;
@@ -189,7 +206,7 @@ function alignKana(exp, tok, kata = []) {
     i = pi; j = pj;
   }
   const cost = d[n][m];
-  return { score: 1 - cost / Math.max(n, gotKana.length, 1), marks, gotKana };
+  return { score: 1 - cost / Math.max(n, gotKana.length, 1), marks, gotKana, ops };
 }
 
 // target: 루비 표기 원문, alternatives: 인식 후보 문자열 배열
@@ -199,10 +216,10 @@ const UUN = /[うウ][うウぅゥー〜~～]+[んン]/g;
 export function scoreAttempt(target, alternatives, threshold = 0.85) {
   const fixUun = target.includes('ううん') ? s => s.replace(UUN, 'ううん') : s => s;
   const expKana = normalize(toReading(target));
-  const kata = katakanaMask(target);
+  const kata = katakanaMask(target), pauses = pausesOf(target);
   let best = { score: -1, heard: '', gotKana: '', marks: [] };
   for (const alt of alternatives) {
-    const r = alignKana(expKana, tokenize(fixUun(alt)), kata.length === expKana.length ? kata : []);
+    const r = alignKana(expKana, tokenize(fixUun(alt)), kata.length === expKana.length ? kata : [], pauses);
     if (r.score > best.score) best = { ...r, heard: alt };
   }
   const marks = best.marks;
@@ -218,7 +235,7 @@ export function scoreAttempt(target, alternatives, threshold = 0.85) {
   // 숫자나 요일을 다르게 말하면(7시→8시, 화요일→목요일) 글자는 비슷해도 OK를 주지 않음
   const hourMiss = numberDiffers(numbersIn(toSurface(target)), numbersIn(best.heard));
   if (hourMiss && grade === 'ok') grade = 'close';
-  return { score: best.score, heard: best.heard, gotKana: best.gotKana, expKana, marks, grade, specialMiss, hourMiss };
+  return { score: best.score, heard: best.heard, gotKana: best.gotKana, expKana, marks, ops: best.ops, grade, specialMiss, hourMiss };
 }
 
 // 패턴(must 그룹) 포함 여부 검사

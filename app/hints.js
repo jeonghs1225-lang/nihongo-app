@@ -383,6 +383,8 @@ export function hintChunks(ko, jp) {
     const gap = ko.slice(i).match(/^[\s'"“”「」.,!?…]+/);
     if (gap) { push(gap[0]); i += gap[0].length; continue; }
     const rest = ko.slice(i);
+    const paren = rest.match(/^\([^)]*\)/);              // 괄호 안은 일본어 문장에 없는 말이라 힌트가 없음
+    if (paren) { push(paren[0]); i += paren[0].length; continue; }
     const neg = rest.match(/^(안|못) /);                 // "안 먹어요"는 한 덩어리
     let from = 0, hit = find(rest);
     if (hit && neg && hit.ko.length === 1) hit = null;   // '안 왔네'의 안은 中(안)이 아님

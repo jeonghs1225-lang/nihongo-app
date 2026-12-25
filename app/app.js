@@ -6,7 +6,7 @@ import { TESTS, linesOf } from './tests.js';
 import { addHintWords, withRuby, hintChunks } from './hints.js';
 import { ROLEPLAYS, RP_WORDS } from './roleplays.js';
 import { coreHTML } from './core.js';
-import { scoreWithAlts, ALT_TEXTS } from './answers.js';
+import { judge, ALT_TEXTS } from './answers.js';
 import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
 import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
@@ -451,13 +451,15 @@ function bindSentenceCards({ onGraded = null, root = main, lid = null, koMode = 
     if (pr) pr.onclick = async () => {
       // 연습: 들린 문장과 틀린 글자는 보여주지만, 점수·정확도 기록·완료 진도에는 넣지 않음
       if ($('.mic', card).classList.contains('listening')) return;
-      const r = await attempt(jp, pr, $('.result', card), { practice: true, alts });
+      const r = await attempt(jp, pr, $('.result', card), { practice: true, alts, ko: card.dataset.ko });
       if (r) revealKo(card);
     };
     $('.mic', card).onclick = async () => {
       if (pr && pr.classList.contains('listening')) return;
-      const r = await attempt(jp, $('.mic', card), $('.result', card), { alts });
+      const r = await attempt(jp, $('.mic', card), $('.result', card), { alts, ko: card.dataset.ko });
       if (!r) return;
+      const ask = $('.why-ask', card);
+      if (ask) ask.onclick = () => koQuestionModal(lessonOf(lid) || null, jp, `한국어 문제는 "${card.dataset.ko}"인데, 제 답은 「${r.heard}」예요. 제 답도 맞는 표현인가요? 정답과 뭐가 달라요?`);
       revealKo(card); revealCard(card); // 채점이 끝나면 흐리게 가린 일본어를 보여줌
       if (lid) { record(lid, jp, r.grade); heardIt(); }
       if (onGraded) onGraded(card, r);
@@ -465,7 +467,7 @@ function bindSentenceCards({ onGraded = null, root = main, lid = null, koMode = 
   });
 }
 
-async function attempt(target, btn, resultEl, { practice = false, alts = false } = {}) {
+async function attempt(target, btn, resultEl, { practice = false, alts = false, ko = '' } = {}) {
   const idle = btn.textContent;
   if (btn.classList.contains('listening')) { stopListening(); return null; }
   // 침묵 감지로 채점이 막 끝난 순간에 "끝내기" 탭이 들어오면 새 녹음이 시작돼 결과가 지워지던 문제 방지
@@ -479,8 +481,8 @@ async function attempt(target, btn, resultEl, { practice = false, alts = false }
     resultEl.style.opacity = '';
     if (screen !== callScreenNo) { resultEl.innerHTML = prev; return null; } // 말하던 중 다른 화면으로 감 → 채점하지 않음
     if (!alternatives.length) { resultEl.innerHTML = '<div class="grade ng">잘 못 들었어요. 다시 말해 보세요.</div>'; return null; }
-    const r = (alts ? scoreWithAlts : scoreAttempt)(target, alternatives, S().threshold);
-    resultEl.innerHTML = practice ? practiceHTML(r) : resultHTML(r);
+    const r = judge(target, alternatives, S().threshold, { alts, ko });
+    resultEl.innerHTML = practice ? practiceHTML(r, alts) : resultHTML(r);
     return r;
   } catch (e) {
     resultEl.innerHTML = `<div class="grade ng">${escapeHTML(e.message)}</div>`;
@@ -491,11 +493,13 @@ async function attempt(target, btn, resultEl, { practice = false, alts = false }
     btn.classList.remove('listening'); btn.textContent = idle;
   }
 }
-function practiceHTML(r) {
-  const same = r.score >= S().threshold;
+// 채점 이유. 한→일 문제의 연습에서는 정답이 드러나므로 보여주지 않음
+const whyHTML = r => r.why?.length ? `<div class="why"><b>${r.grade === 'ok' ? '조금 다른 곳' : '틀린 이유'}</b><ul>${r.why.map(x => `<li>${x}</li>`).join('')}</ul></div>` : '';
+function practiceHTML(r, hidden) {
+  const same = r.grade === 'ok';
   return `<div class="grade practice-tag">🗣 연습 · 기록되지 않아요</div>
     <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b> <span class="match ${same ? 'ok' : 'ng'}">${same ? '✓ 일치' : '≠ 다름'}</span></div>
-    ${r.alt ? '<div class="small alt-ok">👍 수업 문장과는 다르지만 맞는 표현이에요.</div>' : ''}`;
+    ${r.alt ? '<div class="small alt-ok">👍 수업 문장과는 다르지만 맞는 표현이에요.</div>' : ''}${hidden ? '' : whyHTML(r)}`;
 }
 
 function resultHTML(r) {
@@ -503,11 +507,13 @@ function resultHTML(r) {
   const kana = [...r.expKana].map((c, i) => r.marks[i] === 'miss' ? `<span class="miss">${escapeHTML(c)}</span>` : escapeHTML(c)).join('');
   return `<div class="grade ${r.grade}">${label} <span class="pct">${Math.round(r.score * 100)}%</span></div>
     <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b></div>
-    ${r.alt ? '<div class="small alt-ok">👍 이 표현도 맞아요! 위는 수업에서 쓴 문장이에요.</div>' : ''}
+    ${r.alt ? `<div class="small alt-ok">👍 이 표현도 맞아요! 위는 수업에서 쓴 문장이에요.</div>${r.note ? `<div class="why">💡 ${r.note}</div>` : ''}` : ''}
+    ${whyHTML(r)}
     ${r.grade !== 'ok' && r.expKana.startsWith('ううん') ? '<div class="small">💡 ううん은 가운데를 낮췄다가 다시 올려요 (높-낮-높). 앞부분이 안 잡히면 ううん 뒤에서 잠깐 쉬어 보세요.</div>' : ''}
     ${r.hourMiss ? '<div class="small">⚠️ 숫자나 요일이 달라요. 다시 확인하세요.</div>' : ''}
     ${r.specialMiss ? '<div class="small">⚠️ 장음(ー)·촉음(っ) 길이를 확인하세요. 한 박자 차이로 다른 단어가 돼요.</div>' : ''}
-    ${r.grade !== 'ok' ? `<div class="kana">목표 발음: ${kana} <span class="muted">(빨간 글자를 확인)</span></div>` : ''}`;
+    ${r.grade !== 'ok' ? `<div class="kana">목표 발음: ${kana} <span class="muted">(빨간 글자를 확인)</span></div>
+      <button class="btn ghost tiny why-ask">🤔 내 답도 맞는지 AI에게 묻기</button>` : ''}`;
 }
 
 // ---------- 홈 ----------
@@ -532,7 +538,6 @@ function homeScreen() {
       return `<button class="level-head" data-level="${L.id}" aria-expanded="${!closed}"><h2>${escapeHTML(L.title)} <span class="muted small">${doneN}/${L.lessons.length}</span></h2><span class="fold ${closed ? 'closed' : ''}">${closed ? `수업 ${L.lessons.length}개 보기 ▾` : '접기 ▴'}</span></button>
     <div class="progress"><div style="width:${(doneN / L.lessons.length) * 100}%"></div></div>
     <p class="muted small">${escapeHTML(L.desc)}</p>
-    ${!closed || openedLessons(L).length ? levelTestBtn(L) : ''}
     <div class="lessons" ${closed ? 'hidden' : ''}>
       ${L.lessons.map((l, i) => {
         const isDone = store.progress[l.id]?.done;
@@ -548,7 +553,8 @@ function homeScreen() {
             ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
         </div>`;
       }).join('')}
-    </div>`;
+    </div>
+    ${!closed || openedLessons(L).length ? levelTestBtn(L) : '' /* 접으면 설명 바로 아래, 펼치면 수업 목록 맨 밑 */}`;
     }).join('')}
   `);
   $('#toReview').onclick = () => go('review');
@@ -1155,7 +1161,7 @@ function formsScreen(fid) {
 
 // ---------- 한국어 질문 ----------
 // 한국어로 인식하면 일본어가 한글로 받아 적히는 문제 → 질문 대상 문장을 붙이고, 일본어 부분은 🇯🇵 버튼으로 따로 인식
-function koQuestionModal(lesson, contextJp) {
+function koQuestionModal(lesson, contextJp, prefill = '') {
   let context = contextJp;
   const examples = lesson ? lessonItems(lesson).ex.map(x => x.jp) : [];
   const wrap = document.createElement('div');
@@ -1174,6 +1180,7 @@ function koQuestionModal(lesson, contextJp) {
   document.body.appendChild(wrap);
   const q = s => wrap.querySelector(s);
   const out = q('#mOut'), text = q('#mText');
+  text.value = prefill;
   const close = () => { stopListening(); stopSpeaking(); wrap.remove(); };
   q('#mClose').onclick = close;
 

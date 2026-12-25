@@ -2,8 +2,22 @@
 // 같은 한국어를 다르게 옮길 수 있는 경우(조용한 방이 좋아요 → 〜がいいです / 〜が好きです)를 정답으로 인정한다.
 // 먼저 수업 문장과 비교하고, OK가 아닐 때만 아래 표현들과 다시 비교한다. (표기는 漢字[よみ])
 import { scoreAttempt, toSurface } from './speech.js';
+import { explain } from './why.js';
 
-// ① 어느 문장에나 적용되는 바꿔 쓰기: [찾을 것, 바꿀 것들]
+// 정답으로 인정하되, 느낌이 조금 다르면 함께 보여주는 설명
+const N = {
+  place: '둘 다 써요. に는 차나 물건이 놓이는 자리, で는 그 행동을 하는 곳을 말해요. (세워 두는 주차는 に가 더 흔해요)',
+  from: '받는 상대에는 に와 から를 둘 다 써요.',
+  to: 'に는 도착하는 곳, へ는 가는 방향이에요. 거의 같은 뜻으로 써요.',
+  yone: '둘 다 반말로 쓰는 "~지?"예요. よね？는 내 생각이 맞는지 확인하는 말, でしょ？는 맞다고 확신하고 동의를 구하는 말이에요.',
+  where: '뜻은 통해요. 보통은 どこ？ 또는 どこにある？라고 끝까지 말해요.',
+  no: '끝에 の？를 붙이면 이유나 사정이 궁금해서 묻는 느낌이 더해져요.',
+  nda: 'んですか로 물으면 사정이 궁금해서 묻는 느낌이 더해져요.',
+};
+// 사람·동물이면 どこにある가 아니라 どこにいる
+const LIVING = /さん|くん|ちゃん|人\[ひと\]|先生|友達|父|母|兄|姉|弟|妹|犬|猫|子供|彼/;
+
+// ① 어느 문장에나 적용되는 바꿔 쓰기: [찾을 것, 바꿀 것들, 차이 설명(선택)]
 const RULES = [
   [/じゃないです/g, ['ではないです', 'じゃありません', 'ではありません']],
   [/じゃなかったです/g, ['ではなかったです', 'じゃありませんでした', 'ではありませんでした']],
@@ -20,7 +34,7 @@ const RULES = [
   [/(?<!かいけい\])、おねがいします/g, ['をください']],
   [/が(?![^\[\]]*\])(?=[^、。]*た(?:い|くない)です)/g, ['を']],
   [/を(?!上手)(?=[^、。]*た(?:い|くない)です)/g, ['が']],
-  [/(?<!いっしょ\]|りょこう\]|さき\]|み\]|じ\]|べ)に(?=行\[い\]|来\[き\]|帰\[かえ\])/g, ['へ']],
+  [/(?<!いっしょ\]|りょこう\]|さき\]|み\]|じ\]|べ)に(?=行\[い\]|来\[き\]|帰\[かえ\])/g, ['へ'], N.to],
   [/(?<!じ\])に会\[あ\]/g, ['と会[あ]']],
   [/(?<!れ)いですから/g, ['いから']],
   [/ちょっと(?=[^…。])/g, ['少[すこ]し']],
@@ -39,6 +53,11 @@ const RULES = [
   [/って言\[い\]/g, ['と言[い]']],
   [/言\[い\]ってた/g, ['言[い]った']],
   [/すごく/g, ['とても']],
+  [/(?<=ここ|そこ|どこ)に(?=[^、。]*(?:止\[と\]め|捨\[す\]て))/g, ['で'], N.place],
+  [/(?<=(?:父\[ちち|母\[はは|友達\[ともだち|彼氏\[かれし|先輩\[せんぱい|先生\[せんせい|誰\[だれ)\])に(?=(?:[^、。て]|教\[おし\]えて)*もら)/g, ['から'], N.from],
+  [/はどこに(?:あります|います)か/g, ['はどこですか']],
+  [/でしょう？/g, ['でしょ？'], N.yone],
+  [/(?<=\]|はず)でしょ？/g, ['だよね？'], N.yone],
 ];
 // ①-2 반말 문장에만 적용: 조사 생략, 말끝의 だ·よ
 const POLITE = /です|でした|ます|ました|ません|ましょう|ください/;
@@ -52,10 +71,22 @@ const CASUAL = [
   [/(?<=\]|か)だ。/g, ['だよ。', '。']],
   [/(?<!そうなんだ)(?<=[るうくすつむぶぐぬたいだ])。$/g, ['よ。']],
   [/(?<=じゃない|思\[おも\]う|ってた)よ。$/g, ['。']],
-  [/でしょ？/g, ['でしょう？', 'よね？']],
+  [/でしょ？/g, ['でしょう？', 'よね？'], N.yone],
+  [/だ?よね(?=[。？])/g, ['でしょ'], N.yone],
 ];
+// ①-3 한국어 문제에 따라 적용: "~거야?"라고 하지 않은 질문은 の？가 있어도 없어도 정답
+const WH = /何|どこ|いつ|誰|どう|なんで|なぜ|いくら|どれ|どの/;
+function byKo(jp, ko) {
+  const out = [];
+  if (/(?<!誰\[だれ\])の？$/.test(jp) && !/거야|거지|건가/.test(ko)) out.push([jp.replace(/な?の？$/, '？'), N.no]);
+  if (WH.test(jp) && !POLITE.test(jp) && /[るうくすつむぶぐぬたい]？$/.test(jp) && !/どう？$/.test(jp) && !/래\?$/.test(ko)) out.push([jp.replace(/？$/, 'の？'), N.no]);
+  if (/いでしょう？$/.test(jp) && /죠|요/.test(ko)) out.push([jp.replace(/でしょう？$/, 'ですよね？'), '둘 다 정중한 "~죠?"예요. でしょう？가 조금 더 확신하는 말이에요.']);
+  if (/はどこ？$/.test(jp) && !LIVING.test(jp)) out.push([jp.replace(/はどこ？$/, 'はどこにある？'), ''], [jp.replace(/はどこ？$/, 'どこ？'), ''], [jp.replace(/はどこ？$/, 'はどこに？'), N.where]);
+  return out;
+}
 
 // ② 문장마다 따로 인정하는 표현 (키: 한자 표기만 남긴 수업 문장)
+// 차이를 설명하고 싶으면 [표현, 설명]으로 적음
 const ALTS = {
   '静かな部屋がいいです。': ['静[しず]かな部屋[へや]が好[す]きです。'],
   '静かな町が好きです。': ['静[しず]かな町[まち]がいいです。'],
@@ -113,30 +144,55 @@ const ALTS = {
   'まだ帰らない？': ['まだ家[いえ]に帰[かえ]らない？'],
   'もう帰ったって。': ['もう家[いえ]に帰[かえ]ったって。'],
   '田中さんって誰？': ['田中[たなか]さんは誰[だれ]？'],
+  '食べないなら、もらうよ。': ['食[た]べないなら、食[た]べるよ。', '食[た]べないなら、私[わたし]が食[た]べるよ。'],
+  'ご飯のあと、何をしますか。': ['ご飯[はん]を食[た]べてから、何[なに]をしますか。', 'ご飯[はん]のあとで、何[なに]をしますか。', 'ご飯[はん]を食[た]べたあと、何[なに]をしますか。'],
+  '映画のあと、何をしますか。': ['映画[えいが]を見[み]てから、何[なに]をしますか。', '映画[えいが]のあとで、何[なに]をしますか。', '映画[えいが]を見[み]たあと、何[なに]をしますか。'],
+  'もしもし、今どこ？': ['もしもし、今[いま]どこにいる？', 'もしもし、今[いま]どこにいるの？'],
+  'どこにあるかな。': ['どこかな。'],
+  '駅がどこにあるか、わかりません。': ['駅[えき]がどこか、わかりません。'],
+  'トイレがどこか、わかりますか。': ['トイレがどこにあるか、わかりますか。', 'トイレがどこか、知[し]っていますか。', 'トイレがどこにあるか、知[し]っていますか。'],
+  'どこにいますか。': ['どこですか。'],
+  '誰がくれたんですか。': [['誰[だれ]がくれましたか。', N.nda]],
+  'どうして遅れたんですか。': [['どうして遅[おく]れましたか。', N.nda]],
+  'どうしてこの店が好きなんですか。': [['どうしてこの店[みせ]が好[す]きですか。', N.nda]],
+  '何をしているんですか。': [['何[なに]をしていますか。', N.nda]],
   'それってどういう意味？': ['それはどういう意味[いみ]？', 'それ、どういう意味[いみ]？'],
 };
 
-export function variantsOf(jp) {
+const MAX = 120;
+// 다른 표현 → 차이 설명('' = 없음)
+export function variantMap(jp, ko = '') {
   const rules = POLITE.test(jp) ? RULES : [...RULES, ...CASUAL];
-  const out = new Set([jp, ...(ALTS[toSurface(jp)] || [])]);
-  for (const v of out) {               // Set은 도는 중에 추가된 것도 이어서 돈다
-    if (out.size > 60) break;
-    for (const [re, subs] of rules) for (const s of subs) out.add(v.replace(re, s));
+  const out = new Map([[jp, '']]);
+  const add = (v, note) => { if (!out.has(v)) out.set(v, note); };
+  for (const x of ALTS[toSurface(jp)] || []) Array.isArray(x) ? add(...x) : add(x, '');
+  if (ko) byKo(jp, ko).forEach(x => add(...x));
+  for (const [v, note] of out) {        // Map은 도는 중에 추가된 것도 이어서 돈다
+    if (out.size > MAX) break;
+    for (const [re, subs, tip] of rules) for (const s of subs) add(v.replace(re, s), tip || note);
   }
   out.delete(jp);
-  return [...out];
+  return out;
 }
-export const ALT_TEXTS = Object.values(ALTS).flat();
+export const variantsOf = (jp, ko) => [...variantMap(jp, ko).keys()];
+export const ALT_TEXTS = Object.values(ALTS).flat().map(x => Array.isArray(x) ? x[0] : x);
 export const ALT_KEYS = Object.keys(ALTS);
 
-// 수업 문장으로 채점하고, OK가 아니면 다른 표현 중 OK가 되는 것을 찾는다. 찾으면 결과에 alt: true
-export function scoreWithAlts(target, heard, threshold) {
+// 채점: 수업 문장과 비교하고(alts면 다른 표현 중 더 잘 맞는 것도 찾고), 다른 곳이 있으면 이유(why)를 붙인다.
+// 다른 표현으로 맞으면 alt: true, note: 차이 설명. 뜻이 바뀌는 차이(부정·과거·~고 있다)가 있으면 글자가 비슷해도 OK가 아님
+export function judge(target, heard, threshold, { alts = false, ko = '' } = {}) {
   const r = scoreAttempt(target, heard, threshold);
-  if (r.grade === 'ok') return r;
-  let best = null;
-  for (const v of variantsOf(target)) {
-    const a = scoreAttempt(v, heard, threshold);
-    if (a.grade === 'ok' && (!best || a.score > best.score)) best = { ...a, alt: true };
+  if (r.score >= 1) return { ...r, why: [] };
+  if (alts) {
+    let best = null;
+    for (const [v, note] of variantMap(target, ko)) {
+      const a = scoreAttempt(v, heard, threshold);
+      if (a.grade !== 'ok' || a.score <= (best || r).score) continue;
+      const e = explain(v, a);
+      if (!e.meaning && !e.form) best = { ...a, alt: true, note, why: e.reasons };
+    }
+    if (best && (r.grade !== 'ok' || best.score >= 1)) return best;
   }
-  return best || r;
+  const { reasons, meaning } = explain(target, r);
+  return { ...r, why: reasons, grade: meaning && r.grade === 'ok' ? 'close' : r.grade };
 }

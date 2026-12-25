@@ -329,3 +329,9 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .sum-ex .jp { font-size: 1.2rem; line-height: 1.95; } .sum-ex .core { color: var(--accent); font-weight: 700; }
 .sum-ex small { grid-column: 1; color: var(--muted); font-size: .9rem; } .sum-play { grid-column: 2; grid-row: 1 / span 2; }
 .summary .form-links { border-top-color: var(--hero-line); }
+
+/* 23차: 채점 이유 */
+.why { margin: 6px 0; padding: 8px 12px; border-radius: 10px; background: var(--soft); border: 1px solid var(--soft-line); font-size: .92rem; line-height: 1.7; }
+.why ul { margin: 2px 0 0; padding-left: 18px; } .why li { margin: 2px 0; }
+.why-ask { margin-top: 6px; }
+.lessons:not([hidden]) + .level-test { margin-top: 10px; }

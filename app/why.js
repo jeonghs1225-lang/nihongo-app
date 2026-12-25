@@ -1,0 +1,151 @@
+// 채점 이유: 정답과 말한 문장이 어디가 어떻게 다른지 한국어로 설명한다.
+// 순서: 말투(반말/정중체) → 부정 → 시제 → 끝말(よ·ね·でしょ) → 조사 → 낱말. 많아도 3개까지만.
+// meaning: 뜻이 바뀌는 차이(부정·과거·~고 있다)가 있으면 true → 글자가 비슷해도 OK를 주지 않음
+// form: 말투나 끝말이 다르면 true → "다른 표현도 정답"으로는 인정하지 않음
+import { toSurface, normalize, escapeHTML } from './speech.js';
+
+const q = s => `<b>${escapeHTML(s)}</b>`;
+
+// ---------- 정답 문장을 낱말로 나누기 ----------
+// { s: 표기, a·b: 가나 위치, type: kanji·kata·kana, stop: 바로 뒤에 쉼표·마침표 }
+function unitsOf(target) {
+  const out = [];
+  let at = 0, last = 0;
+  const add = (s, reading, type) => {
+    const n = normalize(reading).length;
+    if (n) { out.push({ s, a: at, b: at + n, type }); at += n; } else if (out.length) out[out.length - 1].stop = true;
+  };
+  const plain = t => { for (const [x] of t.matchAll(/[ァ-ヺー]+|./gu)) add(x, x, /[ァ-ヺ]/.test(x) ? 'kata' : 'kana'); };
+  for (const m of target.matchAll(/([一-鿿々]+)\[([^\]]+)\]/g)) {
+    plain(target.slice(last, m.index)); add(m[1], m[2], 'kanji'); last = m.index + m[0].length;
+  }
+  plain(target.slice(last));
+  return out;
+}
+
+// ---------- 말투·부정·시제·끝말 ----------
+const POLITE = /です|ます|ません|でした|ました|ましょう|ください/;
+const isNeg = k => /ない|なかった|ません|なきゃ/.test(k.replace(/すくない|きたない|あぶない|つまらない/g, ''));
+const TAIL = /(だよね|だよな|よね|よな|でしょう?|だろう?|だよ|だね|だな|だっけ|っけ|じゃん|かな|だって|もん|なんだ|んだ|の|よ|ね|な|か|けど|だ)$/;
+const PAST_NDA = /(?:[のよそしらろ]|やす|にす)んだ$/;      // 飲んだ·読んだ·休んだ (行くんだ의 んだ와 구별)
+const tailOf = k => PAST_NDA.test(k) ? '' : (k.match(TAIL)?.[1] || '').replace(/^(でしょ|だろ)う$/, '$1');
+// 〜ている·〜てる (捨てる·立てる는 빼고)
+const PROG = /(?<!す|そだ|た|あ)(?:て|[んい]で)い?(?:る|ます|ました|ません|た(?![くい])|ない)/;
+function isPast(k) {
+  for (let t; (t = tailOf(k)); ) k = k.slice(0, -(k.match(TAIL)[1].length));
+  return /た$/.test(k) || PAST_NDA.test(k);
+}
+const TAIL_KO = {
+  'だよね': '~맞지? · 내 생각을 확인', 'よね': '~지? · 내 생각을 확인', 'だよな': '~맞지? · 확인', 'よな': '~지? · 확인',
+  'でしょ': '~지? · 확신하고 동의를 구함', 'だろ': '~지? · 거친 말투', 'だよ': '~야 · 알려 줌', 'よ': '알려 주는 느낌', 'だね': '~네 · 공감', 'ね': '~네 · 공감',
+  'だな': '~네 · 혼잣말', 'な': '혼잣말', 'かな': '~려나 · 혼잣말', 'の': '~거야 · 사정을 묻거나 설명', 'んだ': '~거든 · 사정 설명', 'なんだ': '~거든 · 사정 설명',
+  'っけ': '~였지? · 기억을 더듬음', 'だっけ': '~였지? · 기억을 더듬음', 'じゃん': '~잖아', 'もん': '~란 말이야', 'だって': '~래 · 들은 말', 'けど': '~지만 · ~는데', 'か': '질문', 'だ': '~다 · ~야',
+};
+
+// ---------- 조사 ----------
+const PART_KO = { は: '~은/는', が: '~이/가', を: '~을/를', に: '~에 · ~에게', で: '~에서 · ~(으)로', へ: '~(으)로', と: '~와/과', も: '~도', の: '~의', から: '~부터 · ~에서', まで: '~까지', より: '~보다' };
+const NOUN_KANA = /(?:これ|それ|あれ|どれ|ここ|そこ|どこ|こちら|そちら|あちら|どちら|もの|こと|ところ|とき|ほう|の|いつ|さん|くん|ちゃん)$/;
+const GA_WORDS = /好|嫌|欲|上手|下手|苦手|わか|でき|られ|[めけせてえべ](?:る|ます|ません|ない)/;
+function particleTip(want, got, T) {
+  const pair = [want, got].sort().join('');
+  if (pair === 'でに') return 'に는 있는 곳·도착하는 곳(ある·行く·座る)과 시각, で는 행동하는 곳(食べる·会う)과 수단(バスで)이에요.';
+  if (pair === 'がは') return 'は는 이야기의 주제, が는 콕 집어 말하는 주어예요. 뜻은 통해요.';
+  if (want === 'が' && got === 'を' && GA_WORDS.test(T)) return '好き·上手·欲しい·わかる와 가능형 앞에는 が가 기본이에요.';
+  if (want === 'に' && got === 'を' && /会|乗/.test(T)) return '会う·乗る는 を가 아니라 に와 써요.';
+  return got ? `${want}는 ${PART_KO[want]}, ${got}는 ${PART_KO[got]}예요.` : '';
+}
+
+export function explain(target, r) {
+  if (r.score >= 1 || !r.ops || !r.heard) return { reasons: [], meaning: false, form: false };
+  if (r.score < 0.4) return { reasons: ['문장이 많이 달라요. 정답을 듣고 통째로 따라 말해 보세요.'], meaning: false, form: false };
+  const units = unitsOf(target), T = toSurface(target), exp = r.expKana, got = r.gotKana;
+  const unitText = (a, b) => units.filter(u => u.a >= a && u.b <= b).map(u => u.s).join('');
+  const heardIn = (a, b) => {
+    const os = r.ops.filter(o => o.a >= a && o.b <= b);
+    return { kana: os.map(o => o.got).join(''), surf: os.map(o => o.surf).join('') };
+  };
+  // 다른 부분들
+  const segs = [];
+  let cur = null;
+  for (const o of r.ops) {
+    if (o.ok) { cur = null; continue; }
+    if (!cur) segs.push(cur = { a: o.a, b: o.b, got: '', surf: '' });
+    cur.b = o.b; cur.got += o.got; cur.surf += o.surf;
+  }
+  const out = [];
+  let meaning = false, form = false;
+  const words = units.filter(u => u.type !== 'kana');
+  const endFrom = words.length ? words[words.length - 1].b : Math.max(0, exp.length - 4); // 마지막 낱말 뒤 = 문장 끝 모양
+  const atEnd = s => s.b > endFrom || s.a >= endFrom;
+  const cover = () => segs.forEach(s => { if (atEnd(s)) s.done = true; });
+  const touched = segs.some(atEnd);
+
+  const pT = POLITE.test(exp), pH = POLITE.test(got);
+  if (touched && pT !== pH) {
+    out.push(pT ? '말투가 달라요. 정중체(です·ます) 문제인데 반말로 말했어요.' : '말투가 달라요. 반말 문제인데 정중체(です·ます)로 말했어요.');
+    form = true; cover();
+  }
+  if (isNeg(exp) !== isNeg(got)) {
+    out.push(isNeg(exp) ? '부정이 빠졌어요. "~지 않다 / 안 ~"으로 말해야 해요.' : '부정(ない·ません)이 들어갔어요. 이 문제는 부정이 아니에요.');
+    meaning = true; cover();
+  }
+  if (touched && isPast(exp) !== isPast(got)) {
+    out.push(isPast(exp) ? '시제가 달라요. "~었어 / ~했어"처럼 과거로 말해야 해요.' : '시제가 달라요. 이 문제는 과거가 아니에요.');
+    meaning = true; cover();
+  }
+  const mT = exp.match(PROG), mH = got.match(PROG);
+  if (!meaning && !mT !== !mH && segs.some(s => mT ? s.b >= mT.index && s.a <= mT.index + mT[0].length : /[てでい]/.test(s.got))) {
+    out.push(mT ? '"~고 있다 / ~해 있다"는 〜ている(てる)로 말해야 해요.' : '〜ている(~고 있다)가 들어갔어요. 이 문제에는 필요 없어요.');
+    meaning = true; cover();
+  }
+  const tT = tailOf(exp), tH = tailOf(got);
+  if (!out.length && tT !== tH && segs.some(s => s.b > exp.length - tT.length || s.a === exp.length)) {
+    out.push(tT === 'か' ? '질문이니까 끝에 <b>か</b>를 붙여야 해요.' : tT === '' && tH === 'か' ? '질문이 아니라서 끝의 <b>か</b>는 필요 없어요.'
+      : `끝말이 달라요. 정답 ${tT ? `${q(tT)}(${TAIL_KO[tT]})` : '없음'} ↔ 말한 것 ${tH ? `${q(tH)}(${TAIL_KO[tH]})` : '없음'}`);
+    form = true;
+    segs.forEach(s => { if (s.b > exp.length - tT.length || s.a === exp.length) s.done = true; });
+  }
+
+  for (const s of segs) {
+    if (s.done) continue;
+    const want = exp.slice(s.a, s.b);
+    const before = units.filter(u => u.b <= s.a), prev = before[before.length - 1];
+    const noun = prev && (prev.type !== 'kana' || NOUN_KANA.test(before.map(u => u.s).join('')));
+    const next = exp.slice(s.b, s.b + 1);
+    const okuri = prev && prev.type === 'kanji' && ((want === 'が' && /[るっりら]/.test(next)) || (want === 'と' && /[すしさ]/.test(next)));
+    // 조사가 다름·빠짐·더 들어감
+    if (noun && !okuri && (PART_KO[want] || !want) && (PART_KO[s.got] || !s.got)) {
+      const w = prev.type === 'kana' ? before.map(u => u.s).join('').match(NOUN_KANA)[0] : prev.s;
+      if (want && s.got) out.push(`조사가 달라요. 정답 ${q(w + want)} ↔ 말한 것 ${q(w + s.got)}. ${particleTip(want, s.got, T)}`);
+      else if (want) out.push(`빠진 조사: ${q(want)} (${PART_KO[want]}) → ${q(w + want)}`);
+      else out.push(`더 들어간 조사: ${q(s.got)} (${PART_KO[s.got]})`);
+      continue;
+    }
+    // 낱말이 통째로 더 들어감
+    if (!want && (!prev || prev.stop || noun) && (s.surf.length > 1 || /[一-鿿]/.test(s.surf))) { out.push(`더 들어간 말: ${q(s.surf)}`); continue; }
+    // 낱말 단위로 넓혀서 보여주기
+    const hit = units.filter(u => u.b > s.a && u.a < s.b);
+    let A = s.a, B = s.b, content = hit.length > 0 && hit.every(u => u.type !== 'kana');
+    if (content) { A = hit[0].a; B = hit[hit.length - 1].b; }
+    else {
+      const inside = hit.find(u => u.type !== 'kana');
+      if (inside && inside.a <= s.a) A = inside.a;
+      else for (let i = before.length - 1; i >= 0 && s.a - before[i].a <= 6 && !before[i].stop; i--) {
+        if (s.a - before[i].a <= 4) A = before[i].a;           // 앞에 한자가 없으면 네 글자까지
+        if (before[i].type !== 'kana') { A = before[i].a; break; }
+      }
+      for (const u of units) { if (u.a < s.b) { if (u.b > B) B = u.b; if (u.b >= s.b && u.stop) break; continue; } if (u.type !== 'kana' || B - s.b >= 10) break; B = u.b; if (u.stop) break; }
+    }
+    for (const o of r.ops) { if (o.a < A && o.b > A) A = o.a; if (o.a < B && o.b > B) B = o.b; } // 인식된 낱말을 중간에서 자르지 않게
+    for (const u of units) { if (u.a < A && u.b > A) A = u.a; if (u.a < B && u.b > B) B = u.b; }
+    const h = heardIn(A, B), t = unitText(A, B);
+    if (!t || t === h.surf) continue;
+    if (!h.surf) { out.push(`빠진 말: ${q(t)}`); continue; }
+    const kana = exp.slice(A, B);
+    const same = [...kana].filter((c, i) => h.kana[i] === c || h.kana[i + h.kana.length - kana.length] === c).length / Math.max(kana.length, h.kana.length);
+    const head = x => (x.match(/^[一-鿿々]+/) || [''])[0];
+    if (!content && head(t) && head(h.surf) && head(t) !== head(h.surf) && kana[0] !== h.kana[0]) { out.push(`단어가 달라요. 정답 ${q(t)} ↔ 말한 것 ${q(h.surf)}`); continue; }
+    out.push(`${!content ? '이 부분이 달라요.' : same >= 0.5 ? '발음이 달라요.' : '단어가 달라요.'} 정답 ${q(t)} ↔ 말한 것 ${q(h.surf)}`);
+  }
+  return { reasons: [...new Set(out)].slice(0, 3), meaning, form };
+}
