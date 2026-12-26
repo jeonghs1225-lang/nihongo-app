@@ -1,5 +1,6 @@
 // 활용 연습 데이터: 숫자·시간·요일·날짜 말하기 + 동사·형용사 활용
-// 각 문제는 "사전형(뜻) → 목표 형태"를 예문 형태로 말하게 함
+// 각 문제는 "사전형(뜻) → 목표 형태"를 예문 형태로 말하게 함. 시제 연습은 tense.js
+import { TENSE_FORMS } from './tense.js';
 
 // [사전형, 뜻, 그룹 설명, て형, ない형, ます형]
 const VERBS = [
@@ -283,23 +284,25 @@ export const FORMS = [
     ],
     items: makeItems('sasera', SASERA, '。', '억지로 ~했어요'),
   },
+  ...TENSE_FORMS,
 ];
 
-// 화면에서 나눠 보여줄 두 묶음
+// 화면에서 나눠 보여줄 세 묶음
 const NUMBERS = ['count', 'week', 'time', 'date'];
 export const FORM_CATS = [
   { title: '🔢 숫자 · 날짜 말하기', forms: FORMS.filter(f => NUMBERS.includes(f.id)) },
-  { title: '✏️ 동사 · 형용사 모양 바꾸기', forms: FORMS.filter(f => !NUMBERS.includes(f.id)) },
+  { title: '✏️ 동사 · 형용사 모양 바꾸기', forms: FORMS.filter(f => !NUMBERS.includes(f.id) && !TENSE_FORMS.includes(f)) },
+  { title: '⏰ 시제 (지금 · 과거 · 부정)', forms: TENSE_FORMS },
 ];
 
 // 수업 → 활용 연습 바로가기: 그 과의 구문을 만들 때 쓰는 활용
 export const FORM_LINKS = {
-  'L1-05': ['count'], 'L1-08': ['masu'], 'L1-09': ['masu'], 'L1-11': ['adj'], 'L1-12': ['masu'], 'L1-13': ['adj'], 'L1-14': ['masu', 'adj'], 'L1-15': ['time', 'week', 'date'], 'L1-18': ['masu', 'time'],
+  'L1-05': ['count'], 'L1-08': ['masu'], 'L1-09': ['masu'], 'L1-11': ['adj'], 'L1-12': ['masu'], 'L1-13': ['adj', 't-polite'], 'L1-14': ['masu', 'adj', 't-polite'], 'L1-15': ['time', 'week', 'date'], 'L1-18': ['masu', 'time'],
   'L2-01': ['te', 'group'], 'L2-02': ['nai', 'group'], 'L2-03': ['te'], 'L2-04': ['te'], 'L2-05': ['te'], 'L2-06': ['te'],
   'L2-07': ['te'], 'L2-08': ['masu'], 'L2-10': ['adj'], 'L2-11': ['adj'], 'L2-12': ['masu'], 'L2-13': ['te', 'nai'],
-  'L3-01': ['group', 'masu'], 'L3-02': ['nai'], 'L3-03': ['ta'], 'L3-04': ['nai'], 'L3-06': ['adj'], 'L3-07': ['te'], 'L3-13': ['ta'], 'L3-14': ['ta', 'nai'],
+  'L3-01': ['group', 'masu'], 'L3-02': ['nai'], 'L3-03': ['ta'], 'L3-04': ['nai'], 'L3-06': ['adj', 't-casual'], 'L3-07': ['te', 't-teru'], 'L3-09': ['t-casual'], 'L3-10': ['t-casual'], 'L3-11': ['t-casual'], 'L3-12': ['t-mix'], 'L3-13': ['ta', 't-mix'], 'L3-14': ['ta', 'nai', 't-casual', 't-teru', 't-mix'],
   'L4-04': ['group', 'ta'], 'L4-05': ['ta'], 'L4-06': ['ta'], 'L4-07': ['ta'], 'L4-08': ['te'], 'L4-09': ['masu'], 'L4-10': ['ta', 'nai'], 'L4-11': ['nai'],
-  'L4-12': ['group', 'nai'], 'L4-13': ['adj'], 'L4-14': ['masu'], 'L4-17': ['ta', 'nai'],
+  'L4-12': ['group', 'nai', 't-fixed'], 'L4-13': ['adj'], 'L4-14': ['masu'], 'L4-17': ['ta', 'nai', 't-fixed'],
   'L5-01': ['te'], 'L5-02': ['kanou'], 'L5-03': ['ikou'], 'L5-04': ['te'], 'L5-05': ['te'], 'L5-07': ['ta'], 'L5-08': ['ta'], 'L5-10': ['ba'], 'L5-12': ['te'], 'L5-14': ['kanou', 'ikou', 'ba'],
   'L6-02': ['te'], 'L6-03': ['te'], 'L6-04': ['te', 'nai'], 'L6-05': ['masu'], 'L6-10': ['masu'], 'L6-13': ['kanou'], 'L6-14': ['ta'], 'L6-15': ['te', 'kanou'],
   'L7-01': ['kanou'], 'L7-03': ['ta', 'nai'], 'L7-04': ['te'], 'L7-06': ['te'], 'L7-07': ['ukemi'], 'L7-08': ['shieki'], 'L7-09': ['sasera'], 'L7-10': ['masu'],

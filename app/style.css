@@ -340,8 +340,6 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .note { background: var(--hero); border: 1px solid var(--hero-line); border-left: 5px solid var(--accent); font-size: 1.12rem; line-height: 1.75; color: var(--ink); }
 .note b { color: var(--accent); font-size: 1.12em; }
 .missed .from { margin: 14px 0 -4px; font-size: .88rem; color: var(--muted); } .missed .from b { color: var(--ink); margin-right: 4px; }
-.today-line { display: flex; gap: 6px; align-items: baseline; width: 100%; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-size: .92rem; text-align: left; cursor: pointer; touch-action: manipulation; }
-.today-line .go { margin-left: auto; color: var(--muted); font-size: .85rem; white-space: nowrap; }
 .nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 10px; text-align: center; }
 .nums span { font-size: .78rem; color: var(--muted); } .nums b { display: block; font-size: 1.45rem; line-height: 1.3; color: var(--ink); }
 .cards-row, .cal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .cards-row .btn { flex: none; } .cal-head { text-align: center; }
@@ -352,3 +350,23 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .cal .day.has { min-height: 48px; background: var(--soft); border-color: var(--soft-line); cursor: pointer; } .cal .day.now i { font-weight: 700; color: var(--accent); } .cal .day.on { border: 2px solid var(--accent); padding: 3px 0; }
 .cal .day em, .hard-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ng); } .cal .day em { position: absolute; top: 5px; right: 5px; } .hard-dot { display: inline-block; margin-left: 6px; }
 .day-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); } .day-box ul { margin: 6px 0; padding-left: 18px; line-height: 1.7; } .ng-txt { color: var(--ng); }
+
+/* 25차: 홈 복습 버튼 하나로, 어려운 과 표시, 시제 표, 단어장 외우기 */
+.btn.big { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; padding: 14px 8px; } .btn.big small { margin-top: 3px; font-size: .8rem; font-weight: 400; color: var(--muted); }
+.mark-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .76rem; font-weight: 700; white-space: nowrap; color: var(--ink); background: var(--mk-bg); border: 1px solid var(--mk-line); letter-spacing: 0; }
+.m1 { --mk-bg: #fff6d6; --mk-line: #e8c95a; } .m2 { --mk-bg: #fde6e6; --mk-line: #e08a8a; }
+.mark-box .row { margin-top: 8px; } .mark-box .btn { flex: 1; } .mark-box .btn.on { background: var(--mk-bg); border-color: var(--mk-line); font-weight: 700; box-shadow: inset 0 0 0 1px var(--mk-line); }
+.mark-list { display: grid; gap: 6px; margin: 8px 0; }
+.mark-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 12px; text-align: left; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; touch-action: manipulation; } .mark-row .mark-tag { flex: none; }
+.fam { width: 100%; margin-top: 10px; border-collapse: collapse; table-layout: fixed; font-size: 1.02rem; } .fam th { font-size: .8rem; font-weight: 600; color: var(--muted); } .fam th:first-child { width: 5.6em; text-align: left; }
+.fam td { padding: 4px 6px; text-align: center; border: 1px solid var(--line); line-height: 1.8; } .fam td.on { background: var(--hero); color: var(--accent); font-weight: 700; box-shadow: inset 0 0 0 2px var(--accent); }
+.sortbar .chip small { font-size: .78rem; } .sortbar .chip.on small { color: inherit; opacity: .85; }
+.mk-o { --mk: #2f9e5b; } .mk-t { --mk: #c98f12; } .mk-x { --mk: #d94f3d; }
+.v-count { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0 4px; font-size: .95rem; font-weight: 700; } .v-count span[class^=mk], .vrow span[class^=mk] { color: var(--mk); } .v-count .muted { font-weight: 400; }
+.v-from { margin: 16px 0 6px; font-size: .88rem; color: var(--muted); } .v-from b { color: var(--ink); margin-right: 4px; }
+.vline { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; margin: 6px 0; padding: 8px 10px 8px 12px; border-left: 5px solid var(--mk, var(--line)); }
+.vq { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; } .vq .vword { text-align: left; } .vline .vmean { font-size: .98rem; }
+.omx { display: flex; gap: 6px; } .omx button { width: 40px; height: 40px; padding: 0; font: inherit; font-size: 1.15rem; font-weight: 700; color: var(--mk); background: var(--card); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; touch-action: manipulation; } .omx button.on { background: var(--mk); border-color: var(--mk); color: #fff; }
+.vline details { grid-column: 1 / -1; } .vline summary { cursor: pointer; padding: 4px 0; } .vline.hide details { display: none; }
+@media (prefers-color-scheme: dark) { .m1 { --mk-bg: #3a3218; --mk-line: #8a7430; } .m2 { --mk-bg: #3d1e1e; --mk-line: #8f4a4a; } .mk-o { --mk: #58bd7f; } .mk-t { --mk: #e0b04a; } .mk-x { --mk: #ea7a6a; } .omx button.on { color: #14171f; } }
+[class*="rules-t-"] ~ .sentence { padding-top: 36px; } /* 문장이 길어서 오른쪽 위 설명과 겹치지 않게 */

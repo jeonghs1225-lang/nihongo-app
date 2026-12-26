@@ -26,16 +26,33 @@ function unitsOf(target) {
 
 // ---------- 말투·부정·시제·끝말 ----------
 export const POLITE = /です|ます|ません|でした|ました|ましょう|ください/;
-const isNeg = k => /ない|なかった|ません|なきゃ/.test(k.replace(/すくない|きたない|あぶない|つまらない/g, ''));
+const NEG = /ない|なかった|なく|ません|なきゃ|無/;
+// 말한 소리에서는 정답에 없는 っ가 빠져서 なかた가 되기도 함
+const isNeg = k => /ない|なかっ?た|ません|なきゃ/.test(k.replace(/すくない|きたない|あぶない|つまらない/g, ''));
 const TAIL = /(だよね|だよな|よね|よな|でしょう?|だろう?|だよ|だね|だな|だっけ|っけ|じゃん|かな|だって|もん|なんだ|んだ|の|よ|ね|な|か|けど|だ)$/;
 const PAST_NDA = /(?:[のよそしらろ]|やす|にす)んだ$/;      // 飲んだ·読んだ·休んだ (行くんだ의 んだ와 구별)
 const tailOf = k => PAST_NDA.test(k) ? '' : (k.match(TAIL)?.[1] || '').replace(/^(でしょ|だろ)う$/, '$1');
 // 〜ている·〜てる (捨てる·立てる는 빼고)
 const PROG = /(?<!す|そだ|た|あ)(?:て|[んい]で)い?(?:る|ます|ました|ません|た(?![くい])|ない)/;
 function isPast(k) {
+  k = k.replace(/(?<=た|んだ)って$/, '');                // 来たって·飲んだって (~었대)
+  if (/かっ?たです$/.test(k)) return true;
+  k = k.replace(/んです$/, '');                         // 行ったんです
   for (let t; (t = tailOf(k)); ) k = k.slice(0, -(k.match(TAIL)[1].length));
   return /た$/.test(k) || PAST_NDA.test(k);
 }
+const noKind = k => { k = k.replace(/(?:んだ|です|[よねの])$/, ''); return /[てで]い?(?:ない|ません)$/.test(k) ? 'yet' : /(?:なかっ?た|ませんでした)$/.test(k) && !/[てで]い?(?:なかっ?た|ませんでした)$/.test(k) ? 'did' : ''; };
+// 문장 중간의 시제: 来た(と思う) ↔ 来る(と思う). 정답과 말한 것이 둘 다 말의 끝 모양일 때만 비교
+const LINK = /^(.+?[たいうくぐすつぬぶむるだ])(?:(?<=..)って|と|から|ので|ほう|まえ|あと|こと|つもり).*$/;
+const PRED = /[うくぐすつぬぶむるい]$/;
+function innerTense(want, got) {
+  const a = want.replace(LINK, '$1'), b = got.replace(LINK, '$1'), pa = isPast(a), pb = isPast(b);
+  const bare = k => { for (let t; (t = tailOf(k)); ) k = k.slice(0, -(k.match(TAIL)[1].length)); return k; };
+  if (!(pa || PRED.test(bare(a))) || !(pb || PRED.test(bare(b)))) return '';
+  if (isNeg(a) !== isNeg(b)) return isNeg(a) ? 'neg' : 'pos';
+  return pa !== pb ? (pa ? 'past' : 'now') : '';
+}
+const INNER_KO = { neg: '부정이 빠졌어요.', pos: '부정이 들어갔어요.', past: '앞부분의 시제가 달라요. 과거로 말해야 해요.', now: '앞부분의 시제가 달라요. 여기는 과거가 아니에요.' };
 const TAIL_KO = {
   'だよね': '~맞지? · 내 생각을 확인', 'よね': '~지? · 내 생각을 확인', 'だよな': '~맞지? · 확인', 'よな': '~지? · 확인',
   'でしょ': '~지? · 확신하고 동의를 구함', 'だろ': '~지? · 거친 말투', 'だよ': '~야 · 알려 줌', 'よ': '알려 주는 느낌', 'だね': '~네 · 공감', 'ね': '~네 · 공감',
@@ -86,11 +103,19 @@ export function explain(target, r) {
     out.push(pT ? '말투가 달라요. 정중체(です·ます) 문제인데 반말로 말했어요.' : '말투가 달라요. 반말 문제인데 정중체(です·ます)로 말했어요.');
     form = polite = true; cover();
   }
-  if (isNeg(exp) !== isNeg(got)) {
-    out.push(isNeg(exp) ? '부정이 빠졌어요. "~지 않다 / 안 ~"으로 말해야 해요.' : '부정(ない·ません)이 들어갔어요. 이 문제는 부정이 아니에요.');
+  // 소리만 이어 보면 魚買った(さかなかった)도 부정처럼 보이므로 표기에도 있어야 부정
+  const nT = isNeg(exp) && NEG.test(T), nH = isNeg(got) && NEG.test(r.heard);
+  if (nT !== nH) {
+    out.push(nT ? '부정이 빠졌어요. "~지 않다 / 안 ~"으로 말해야 해요.' : '부정(ない·ません)이 들어갔어요. 이 문제는 부정이 아니에요.');
     meaning = true; cover();
   }
-  if (touched && isPast(exp) !== isPast(got)) {
+  // "아직 안 먹었어"(食べてない)와 "어제 안 먹었어"(食べなかった)는 한국어가 같아서 따로 설명
+  const yT = noKind(exp), yH = noKind(got), notYet = !meaning && touched && yT && yH && yT !== yH;
+  if (notYet) {
+    out.push(yT === 'yet' ? '"아직 안 ~했어"는 <b>〜てない(ていません)</b>로 말해요. 〜なかった는 이미 끝난 일에 써요.' : '이미 끝난 일은 <b>〜なかった(ませんでした)</b>로 말해요. 〜てない는 "아직 안 ~했어"예요.');
+    meaning = true; cover();
+  }
+  if (!notYet && touched && isPast(exp) !== isPast(got)) {
     out.push(isPast(exp) ? '시제가 달라요. "~었어 / ~했어"처럼 과거로 말해야 해요.' : '시제가 달라요. 이 문제는 과거가 아니에요.');
     meaning = true; cover();
   }
@@ -145,6 +170,8 @@ export function explain(target, r) {
     const kana = exp.slice(A, B);
     const same = [...kana].filter((c, i) => h.kana[i] === c || h.kana[i + h.kana.length - kana.length] === c).length / Math.max(kana.length, h.kana.length);
     const head = x => (x.match(/^[一-鿿々]+/) || [''])[0];
+    const inner = !meaning && head(t) === head(h.surf) && innerTense(kana, h.kana);
+    if (inner) { out.push(`${INNER_KO[inner]} 정답 ${q(t)} ↔ 말한 것 ${q(h.surf)}`); meaning = true; continue; }
     if (!content && head(t) && head(h.surf) && head(t) !== head(h.surf) && kana[0] !== h.kana[0]) { out.push(`단어가 달라요. 정답 ${q(t)} ↔ 말한 것 ${q(h.surf)}`); continue; }
     out.push(`${!content ? '이 부분이 달라요.' : same >= 0.5 ? '발음이 달라요.' : '단어가 달라요.'} 정답 ${q(t)} ↔ 말한 것 ${q(h.surf)}`);
   }
