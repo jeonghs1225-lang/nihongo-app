@@ -335,3 +335,20 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .why ul { margin: 2px 0 0; padding-left: 18px; } .why li { margin: 2px 0; }
 .why-ask { margin-top: 6px; }
 .lessons:not([hidden]) + .level-test { margin-top: 10px; }
+
+/* 24차: 📌 구문 설명 강조, 다시 볼 문장의 과 표시, 복습 첫 화면(오늘 공부한 양·달력) */
+.note { background: var(--hero); border: 1px solid var(--hero-line); border-left: 5px solid var(--accent); font-size: 1.12rem; line-height: 1.75; color: var(--ink); }
+.note b { color: var(--accent); font-size: 1.12em; }
+.missed .from { margin: 14px 0 -4px; font-size: .88rem; color: var(--muted); } .missed .from b { color: var(--ink); margin-right: 4px; }
+.today-line { display: flex; gap: 6px; align-items: baseline; width: 100%; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-size: .92rem; text-align: left; cursor: pointer; touch-action: manipulation; }
+.today-line .go { margin-left: auto; color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 10px; text-align: center; }
+.nums span { font-size: .78rem; color: var(--muted); } .nums b { display: block; font-size: 1.45rem; line-height: 1.3; color: var(--ink); }
+.cards-row, .cal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .cards-row .btn { flex: none; } .cal-head { text-align: center; }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 10px 0; }
+.cal .dow { text-align: center; font-size: .75rem; color: var(--muted); }
+.cal .day { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; min-height: 32px; padding: 4px 0; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--muted); font: inherit; touch-action: manipulation; }
+.cal .day i { font-style: normal; font-size: .74rem; } .cal .day b { font-size: 1rem; line-height: 1.3; color: var(--ink); }
+.cal .day.has { min-height: 48px; background: var(--soft); border-color: var(--soft-line); cursor: pointer; } .cal .day.now i { font-weight: 700; color: var(--accent); } .cal .day.on { border: 2px solid var(--accent); padding: 3px 0; }
+.cal .day em, .hard-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ng); } .cal .day em { position: absolute; top: 5px; right: 5px; } .hard-dot { display: inline-block; margin-left: 6px; }
+.day-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); } .day-box ul { margin: 6px 0; padding-left: 18px; line-height: 1.7; } .ng-txt { color: var(--ng); }

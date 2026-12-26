@@ -1,6 +1,7 @@
 // 채점 이유: 정답과 말한 문장이 어디가 어떻게 다른지 한국어로 설명한다.
 // 순서: 말투(반말/정중체) → 부정 → 시제 → 끝말(よ·ね·でしょ) → 조사 → 낱말. 많아도 3개까지만.
 // meaning: 뜻이 바뀌는 차이(부정·과거·~고 있다)가 있으면 true → 글자가 비슷해도 OK를 주지 않음
+// polite: 말투(반말/정중체)가 다르면 true → OK가 아님
 // form: 말투나 끝말이 다르면 true → "다른 표현도 정답"으로는 인정하지 않음
 import { toSurface, normalize, escapeHTML } from './speech.js';
 
@@ -24,7 +25,7 @@ function unitsOf(target) {
 }
 
 // ---------- 말투·부정·시제·끝말 ----------
-const POLITE = /です|ます|ません|でした|ました|ましょう|ください/;
+export const POLITE = /です|ます|ません|でした|ました|ましょう|ください/;
 const isNeg = k => /ない|なかった|ません|なきゃ/.test(k.replace(/すくない|きたない|あぶない|つまらない/g, ''));
 const TAIL = /(だよね|だよな|よね|よな|でしょう?|だろう?|だよ|だね|だな|だっけ|っけ|じゃん|かな|だって|もん|なんだ|んだ|の|よ|ね|な|か|けど|だ)$/;
 const PAST_NDA = /(?:[のよそしらろ]|やす|にす)んだ$/;      // 飲んだ·読んだ·休んだ (行くんだ의 んだ와 구별)
@@ -73,7 +74,7 @@ export function explain(target, r) {
     cur.b = o.b; cur.got += o.got; cur.surf += o.surf;
   }
   const out = [];
-  let meaning = false, form = false;
+  let meaning = false, form = false, polite = false;
   const words = units.filter(u => u.type !== 'kana');
   const endFrom = words.length ? words[words.length - 1].b : Math.max(0, exp.length - 4); // 마지막 낱말 뒤 = 문장 끝 모양
   const atEnd = s => s.b > endFrom || s.a >= endFrom;
@@ -83,7 +84,7 @@ export function explain(target, r) {
   const pT = POLITE.test(exp), pH = POLITE.test(got);
   if (touched && pT !== pH) {
     out.push(pT ? '말투가 달라요. 정중체(です·ます) 문제인데 반말로 말했어요.' : '말투가 달라요. 반말 문제인데 정중체(です·ます)로 말했어요.');
-    form = true; cover();
+    form = polite = true; cover();
   }
   if (isNeg(exp) !== isNeg(got)) {
     out.push(isNeg(exp) ? '부정이 빠졌어요. "~지 않다 / 안 ~"으로 말해야 해요.' : '부정(ない·ません)이 들어갔어요. 이 문제는 부정이 아니에요.');
@@ -147,5 +148,5 @@ export function explain(target, r) {
     if (!content && head(t) && head(h.surf) && head(t) !== head(h.surf) && kana[0] !== h.kana[0]) { out.push(`단어가 달라요. 정답 ${q(t)} ↔ 말한 것 ${q(h.surf)}`); continue; }
     out.push(`${!content ? '이 부분이 달라요.' : same >= 0.5 ? '발음이 달라요.' : '단어가 달라요.'} 정답 ${q(t)} ↔ 말한 것 ${q(h.surf)}`);
   }
-  return { reasons: [...new Set(out)].slice(0, 3), meaning, form };
+  return { reasons: [...new Set(out)].slice(0, 3), meaning, form, polite };
 }

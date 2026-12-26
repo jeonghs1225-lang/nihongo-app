@@ -3,7 +3,9 @@ import { EXTRA } from './lessons-extra.js';
 import { FORMS, FORM_CATS, FORM_LINKS, GROUP_VERBS } from './forms.js';
 import { POINT_EX } from './points-ex.js';
 import { TESTS, linesOf } from './tests.js';
-import { addHintWords, withRuby, hintChunks } from './hints.js';
+import { addHintWords, withRuby, hintChunks, MORE as HINT_WORDS } from './hints.js';
+import { initWords, setLessons, unfamiliar } from './words.js';
+import { logDay, dayStat, dayKey, dayLabel, dateOf, streakOf, hashOf } from './days.js';
 import { ROLEPLAYS, RP_WORDS } from './roleplays.js';
 import { coreHTML } from './core.js';
 import { judge, ALT_TEXTS } from './answers.js';
@@ -21,7 +23,7 @@ const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true,
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
-  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.rpDone ??= {}; s.rpCalls ??= {};
+  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.days ??= {}; s.rpDone ??= {}; s.rpCalls ??= {};
   // 16차까지 '이어서 하기'에 섞여 있던 롤플레잉을 버튼별로 하나씩 옮김 (가장 최근 것)
   for (const c of s.calls) if (c.rp) s.rpCalls[c.rp.id] ??= c;
   s.calls = s.calls.filter(c => !c.rp); s.deviceId ??= Math.random().toString(36).slice(2, 8);
@@ -93,10 +95,13 @@ registerReadings(ALL.flatMap(l => {
   return [...it.ex, ...it.follow, ...it.drills].map(x => x.jp)
     .concat([...l.drills, ...l.follow].flatMap(d => (d.w || []).map(w => w[0])));
 }).concat(FORMS.flatMap(f => f.items.map(x => x.jp)), Object.values(TESTS).flatMap(t => t.flat().flatMap(x => [...linesOf(x).map(y => y[1]), ...x.w.map(w => w[0])])), ALT_TEXTS, ROLEPLAYS.flatMap(r => [...r.say, ...r.steps.flatMap(s => s.phrases)].map(x => x[0]))));
-addHintWords([
+const WORD_LIST = [
   ...ALL.flatMap(l => [...l.kanji.map(([k, r, m]) => [withRuby(k, r), m]), ...[...l.drills, ...l.follow].flatMap(d => d.w || [])]),
   ...Object.values(TESTS).flat(2).flatMap(x => x.w), ...RP_WORDS,
-]);
+];
+addHintWords(WORD_LIST);
+initWords([...HINT_WORDS, ...WORD_LIST]);
+setLessons(ALL.map(l => { const it = lessonItems(l); return { id: l.id, jps: [...it.ex, ...it.follow, ...it.drills].map(x => x.jp) }; }));
 const lessonOf = id => ALL.find(l => l.id === id);
 const lessonIdOfCard = cid => cid.split('-').slice(0, 2).join('-');
 
@@ -105,11 +110,12 @@ const statOf = (lid, jp) => store.stats[lid]?.[jp] || { n: 0, ok: 0 };
 function record(lid, jp, grade) {
   const e = (store.stats[lid] ??= {})[jp] ??= { n: 0, ok: 0 };
   e.n++; if (grade === 'ok') e.ok++;
+  logDay(store.days, lid, jp, grade);
   save(); afterProgress(lid);
 }
 function markHeard(lid, jp) {
-  const h = store.heard[lid] ??= [];
-  if (!h.includes(jp)) { h.push(jp); save(); afterProgress(lid); }
+  const h = store.heard[lid] ??= [], isNew = logDay(store.days, lid, jp);
+  if (!h.includes(jp)) { h.push(jp); save(); afterProgress(lid); } else if (isNew) save();
 }
 function progressOf(l) {
   const it = lessonItems(l);
@@ -196,7 +202,7 @@ function route() {
     return;
   }
   if (name === 'lesson') return lessonScreen(a, Number(b) || 0);
-  if (name === 'review') return reviewScreen();
+  if (name === 'review') return a === 'cards' ? reviewScreen() : a ? dayTestScreen(a, b) : reviewHome();
   if (name === 'call') return callScreen(a);
   if (name === 'settings') return settingsScreen();
   if (name === 'saved') return savedScreen();
@@ -218,7 +224,7 @@ const homeOrList = name => name === 'saved' ? savedScreen() : name === 'vocab' ?
 // 설정·복습 등에서 뒤로 가면 보던 수업으로 돌아감
 document.getElementById('back').onclick = () => {
   const [here, sub] = location.hash.replace(/^#\/?/, '').split('/');
-  if (here === 'call' && sub) return go('call');
+  if ((here === 'call' || here === 'review') && sub) return go(here);
   if (here === 'settings') return go(prevHash.slice(1)); // 설정은 항상 보던 화면으로
   go(here !== 'lesson' ? fromLesson.slice(1) : '');
 };
@@ -495,20 +501,21 @@ async function attempt(target, btn, resultEl, { practice = false, alts = false, 
 }
 // 채점 이유. 한→일 문제의 연습에서는 정답이 드러나므로 보여주지 않음
 const whyHTML = r => r.why?.length ? `<div class="why"><b>${r.grade === 'ok' ? '조금 다른 곳' : '틀린 이유'}</b><ul>${r.why.map(x => `<li>${x}</li>`).join('')}</ul></div>` : '';
+const REG_WHY = { casual: '이 문제는 <b>반말</b>이에요. 정중체(です·ます)로 말해서 틀린 것으로 기록했어요.', polite: '이 문제는 <b>정중체(です·ます)</b>예요. 반말로 말해서 틀린 것으로 기록했어요.' };
 function practiceHTML(r, hidden) {
   const same = r.grade === 'ok';
   return `<div class="grade practice-tag">🗣 연습 · 기록되지 않아요</div>
     <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b> <span class="match ${same ? 'ok' : 'ng'}">${same ? '✓ 일치' : '≠ 다름'}</span></div>
-    ${r.alt ? '<div class="small alt-ok">👍 수업 문장과는 다르지만 맞는 표현이에요.</div>' : ''}${hidden ? '' : whyHTML(r)}`;
+    ${r.alt ? '<div class="small alt-ok">👍 수업 문장과는 다르지만 맞는 표현이에요.</div>' : ''}${r.reg ? `<div class="small alt-ok">👌 뜻은 통해요. ${r.reg === 'casual' ? '반말' : '정중체(です·ます)'}로 바꿔 말해 보세요.</div>` : hidden ? '' : whyHTML(r)}`;
 }
 
 function resultHTML(r) {
-  const label = { ok: '✅ OK!', close: '🟡 거의 맞아요', ng: '🔴 다시 해봐요' }[r.grade];
+  const label = r.reg ? '🟡 뜻은 통해요' : { ok: '✅ OK!', close: '🟡 거의 맞아요', ng: '🔴 다시 해봐요' }[r.grade];
   const kana = [...r.expKana].map((c, i) => r.marks[i] === 'miss' ? `<span class="miss">${escapeHTML(c)}</span>` : escapeHTML(c)).join('');
   return `<div class="grade ${r.grade}">${label} <span class="pct">${Math.round(r.score * 100)}%</span></div>
     <div class="heard">들린 문장: <b>${escapeHTML(r.heard)}</b></div>
     ${r.alt ? `<div class="small alt-ok">👍 이 표현도 맞아요! 위는 수업에서 쓴 문장이에요.</div>${r.note ? `<div class="why">💡 ${r.note}</div>` : ''}` : ''}
-    ${whyHTML(r)}
+    ${r.reg ? `<div class="why">👌 뜻은 맞았어요. 말투만 달라요.<br>${REG_WHY[r.reg]}</div>` : whyHTML(r)}
     ${r.grade !== 'ok' && r.expKana.startsWith('ううん') ? '<div class="small">💡 ううん은 가운데를 낮췄다가 다시 올려요 (높-낮-높). 앞부분이 안 잡히면 ううん 뒤에서 잠깐 쉬어 보세요.</div>' : ''}
     ${r.hourMiss ? '<div class="small">⚠️ 숫자나 요일이 달라요. 다시 확인하세요.</div>' : ''}
     ${r.specialMiss ? '<div class="small">⚠️ 장음(ー)·촉음(っ) 길이를 확인하세요. 한 박자 차이로 다른 단어가 돼요.</div>' : ''}
@@ -526,6 +533,7 @@ function homeScreen() {
         <button class="btn big" id="toReview">🔁 복습 <span class="badge">${due}</span></button>
         <button class="btn big accent" id="toCall">📞 전화 회화</button>
       </div>
+      <button class="today-line" id="toDays">${todayLine()}</button>
     </section>
     <div class="hero-row three">
       <button class="btn" id="toSaved">⭐ 모은 문장 <span class="badge">${store.saved.length}</span></button>
@@ -557,7 +565,7 @@ function homeScreen() {
     ${!closed || openedLessons(L).length ? levelTestBtn(L) : '' /* 접으면 설명 바로 아래, 펼치면 수업 목록 맨 밑 */}`;
     }).join('')}
   `);
-  $('#toReview').onclick = () => go('review');
+  $('#toReview').onclick = $('#toDays').onclick = () => go('review');
   $('#toCall').onclick = () => go('call');
   $('#toSaved').onclick = () => go('saved');
   $('#toVocab').onclick = () => go('vocab');
@@ -795,9 +803,14 @@ function savedTestScreen() {
 }
 
 // 결과 화면의 "다시 볼 문장": 듣고 말하며 바로 복습할 수 있는 문장 카드
-const missedHTML = list => list.length ? `<h2>다시 볼 문장 <span class="muted small">${list.length}개</span></h2>
+// labels: 여러 과가 섞인 테스트에서는 문장마다 어느 과인지 적음
+const fromHTML = lid => {
+  const l = lessonOf(lid), f = !l && lid?.startsWith('F-') && FORMS.find(x => 'F-' + x.id === lid);
+  return l ? `<div class="from"><b>${lessonLabel(l)}</b> ${escapeHTML(l.pattern)}</div>` : f ? `<div class="from"><b>활용 연습</b> ${escapeHTML(f.title)}</div>` : '';
+};
+const missedHTML = (list, lidOf = null) => list.length ? `<h2>다시 볼 문장 <span class="muted small">${list.length}개</span></h2>
   <p class="guide">🔊로 듣고 따라 말해 보세요. ☆를 누르면 모은 문장에 저장돼요.</p>
-  ${list.map((c, i) => `<div class="missed" data-i="${i}">${c.lines ? dialogBlock(c.lines, { koMode: 'show' }) : sentenceCard(c.jp, c.ko, { sp: c.sp, ctx: c.ctx })}</div>`).join('')}` : '';
+  ${list.map((c, i) => `<div class="missed" data-i="${i}">${lidOf ? fromHTML(lidOf(c)) : ''}${c.lines ? dialogBlock(c.lines, { koMode: 'show' }) : sentenceCard(c.jp, c.ko, { sp: c.sp, ctx: c.ctx, koRuby: c.koRuby })}</div>`).join('')}` : '';
 const bindMissed = (list, lidOf) => $$('.missed').forEach(box => {
   const c = list[box.dataset.i];
   bindSentenceCards({ root: box, lid: lidOf(c) });
@@ -835,7 +848,7 @@ function lessonTestScreen(id) {
   const last = store.tests[id];
   const set = last ? ((last.set || 0) + 1) % TESTS[id].length : 0;
   speakTest({
-    queue: shuffle(TESTS[id][set].map(x => ({ ...x, lid: id }))), title: `${lessonLabel(l)} 테스트 ${set + 1}세트`, pattern: l.pattern.includes('종합') ? '' : l.pattern,
+    queue: shuffle(TESTS[id][set].map(x => ({ ...x, w: unfamiliar(linesOf(x).map(y => y[1]), id, x.w), lid: id }))), hints: TEST_HINTS, labels: false, title: `${lessonLabel(l)} 테스트 ${set + 1}세트`, pattern: l.pattern.includes('종합') ? '' : l.pattern,
     again: () => lessonTestScreen(id), againText: '다른 세트 풀기',
     ...(fromLesson ? { exitText: '수업으로', exit: fromLesson.slice(1) } : { exitText: '수업 목록', exit: '' }),
     onFinish: (ok, n) => { store.tests[id] = { ok, n, at: Date.now(), set }; save(); },
@@ -915,7 +928,7 @@ function bindHints(card, c, { max, used, use }) {
 
 // ---------- 말하기 테스트 공용 ----------
 // queue: [{ jp, ko, sp, ctx, lid, w }] 또는 대화 { lines: [[sp, jp, ko], …], lid, w } = 한 문제, 모든 줄을 맞혀야 OK. onFinish는 처음 한 바퀴의 점수만 받음 ("틀린 것만 다시"는 제외)
-function speakTest({ queue, title, again, againText = '한 번 더', exitText, exit, onFinish = null, hints = 0, pattern = '' }) {
+function speakTest({ queue, title, again, againText = '한 번 더', exitText, exit, onFinish = null, hints = 0, pattern = '', labels = true }) {
   const missed = [];
   let hintsUsed = 0, listensUsed = 0;
   const pat = pattern ? `<div class="test-pat"><span class="small muted">핵심 구문</span> <b>${escapeHTML(pattern)}</b></div>` : '';
@@ -925,9 +938,9 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
       if (onFinish) onFinish(correct, queue.length);
       render(`<div class="card center"><div class="big-emoji">${correct === queue.length ? '🎉' : '✨'}</div><div class="muted small">${escapeHTML(title)}</div>${pat}<h2>${queue.length}문제 중 ${correct}개 OK</h2>
         <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">${againText}</button><button class="btn" id="exit">${exitText}</button>${exit ? '<button class="btn" id="toList">수업 목록</button>' : ''}</div></div>
-        ${missedHTML(missed)}`);
+        ${missedHTML(missed, labels ? c => c.lid : null)}`);
       bindMissed(missed, c => c.lid || null);
-      if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, againText, exitText, exit, hints, pattern });
+      if (missed.length) $('#retry').onclick = () => speakTest({ queue: shuffle(missed), title, again, againText, exitText, exit, hints, pattern, labels });
       $('#again').onclick = again; $('#exit').onclick = () => go(exit);
       if (exit) $('#toList').onclick = () => go('');
       return;
@@ -937,13 +950,13 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
       <div class="small muted" id="listenLeft"></div>
       ${c.w?.length ? wordBank('낯선 단어', c.w) : ''}
       ${c.lines ? `<div class="card dialog"><span class="idx">💬 대화 · ${c.lines.length}줄을 모두 말하면 한 문제</span>${c.lines.map(([sp, jp, ko]) => sentenceCard(jp, ko, { hideJp: true, sp, practice: false, noStar: true })).join('')}</div>`
-        : sentenceCard(c.jp, c.ko, { hideJp: true, sp: c.sp, ctx: c.ctx, practice: false, noStar: true })}
+        : sentenceCard(c.jp, c.ko, { hideJp: true, sp: c.sp, ctx: c.ctx, koRuby: c.koRuby, practice: false, noStar: true })}
       <div id="revTip" class="muted small"></div>
       <div class="nav"><span></span><button class="btn primary" id="nextCard">다음 →</button></div>`);
     $$('.words [data-say]').forEach(b => b.onclick = () => say(b.dataset.say));
     bindWordChips(main, c.lid);
     const cards = $$('.sentence', main);
-    if (hints) cards.forEach(card => bindHints(card, { jp: card.dataset.jp, ko: card.dataset.ko }, { max: hints, used: () => hintsUsed, use: () => { hintsUsed++; } }));
+    if (hints && !c.koRuby) cards.forEach(card => bindHints(card, { jp: card.dataset.jp, ko: card.dataset.ko }, { max: hints, used: () => hintsUsed, use: () => { hintsUsed++; } }));
     const graded = cards.map(() => null); // 줄마다 첫 시도만
     bindSentenceCards({
       onGraded: (card, r) => {
@@ -1246,6 +1259,93 @@ ALL.filter(l => store.progress[l.id]?.done).forEach(addCards);
 save();
 const dueCards = () => store.cards.filter(c => c.due <= Date.now());
 
+// 해시 → 문장. 날짜별 기록에는 해시만 있으므로 그 과(또는 활용 연습)의 문장에서 찾음
+const byHash = new Map();
+function sentencesOf(lid) {
+  if (byHash.has(lid)) return byHash.get(lid);
+  const l = lessonOf(lid), f = !l && FORMS.find(x => 'F-' + x.id === lid), m = new Map();
+  const add = x => { const k = hashOf(x.jp); if (!m.has(k)) m.set(k, { ...x, lid }); };
+  if (l) {
+    const it = lessonItems(l);
+    [...it.ex, ...it.follow, ...it.drills].forEach(x => add({ jp: x.jp, ko: x.ko, sp: x.sp || '', ctx: x.ctx || '' }));
+    (TESTS[lid] || []).flat().forEach(q => linesOf(q).forEach(([sp, jp, ko], i, a) => add({ jp, ko, sp, ctx: i ? `${a[i - 1][0]}: ${a[i - 1][2]}` : '' })));
+  } else if (f) (f.items || []).forEach(x => add({ jp: x.jp, ko: `${x.cue} — ${x.ko}`, koRuby: true }));
+  byHash.set(lid, m);
+  return m;
+}
+// 그날 공부한 문장들. wrongOnly: 그날 한 번이라도 틀린 문장만
+function dayItems(key, wrongOnly = false) {
+  return Object.entries(store.days[key] || {}).flatMap(([lid, m]) => Object.entries(m)
+    .filter(([, [n, ok]]) => !wrongOnly || ok < n).map(([h]) => sentencesOf(lid).get(h)).filter(Boolean));
+}
+function todayLine() {
+  const t = dayStat(store.days[dayKey()]), n = streakOf(store.days);
+  return `<span>📅 오늘 공부한 문장 <b>${t.total}개</b>${n > 1 ? ` · ${n}일 연속` : ''}</span><span class="go">기록 ›</span>`;
+}
+
+// 복습 첫 화면: 오늘 공부한 양, 복습 카드, 날짜별 기록(달력)
+let daySel = '', monthOff = 0;
+function reviewHome() {
+  const today = dayKey(), t = dayStat(store.days[today]), due = dueCards().length;
+  if (!daySel || !store.days[daySel]) daySel = today;
+  const base = new Date(); base.setDate(1); base.setMonth(base.getMonth() + monthOff);
+  const y = base.getFullYear(), mo = base.getMonth(), last = new Date(y, mo + 1, 0).getDate();
+  const cells = [...Array(base.getDay()).fill(''), ...Array.from({ length: last }, (_, i) => dayKey(new Date(y, mo, i + 1)))];
+  const month = cells.filter(k => store.days[k]), sum = month.reduce((a, k) => a + dayStat(store.days[k]).total, 0);
+  const first = Object.keys(store.days).sort()[0];
+  render(`<h1>🔁 복습</h1>
+    <div class="card today"><div class="small muted">오늘 · ${dayLabel(today)}</div>
+      <div class="nums"><span><b>${t.total}</b>공부한 문장</span><span><b>${t.said}</b>말한 문장</span><span><b>${t.said ? Math.round(t.clean / t.said * 100) + '%' : '–'}</b>한 번에 OK</span><span><b>${streakOf(store.days)}일</b>연속</span></div>
+      ${t.total ? `<button class="btn primary wide" data-run="${today}/all">🔁 오늘 공부한 문장 복습 (${dayItems(today).length})</button>` : '<p class="muted small">수업에서 예문을 듣거나 문장을 말하면 여기에 쌓여요.</p>'}</div>
+    <div class="card"><div class="cards-row"><div><b>🃏 복습 카드 ${due}개</b><div class="muted small">완료한 과의 문장이 잊을 때쯤 다시 나와요</div></div>
+      <button class="btn ${due ? 'primary' : ''}" id="toCards">${due ? '시작' : '열기'}</button></div></div>
+    <div class="card"><div class="cal-head"><button class="btn icon" id="calPrev" aria-label="지난달">‹</button>
+        <div><b>${y}년 ${mo + 1}월</b><div class="muted small">${month.length}일 공부 · ${sum}문장</div></div>
+        <button class="btn icon" id="calNext" aria-label="다음 달" ${monthOff >= 0 ? 'disabled' : ''}>›</button></div>
+      <div class="cal">${[...'일월화수목금토'].map(d => `<span class="dow">${d}</span>`).join('')}${cells.map(k => {
+        if (!k) return '<span></span>';
+        const s = store.days[k] && dayStat(store.days[k]);
+        return `<button class="day ${s ? 'has' : ''} ${k === daySel ? 'on' : ''} ${k === today ? 'now' : ''}" data-day="${k}" ${s ? '' : 'disabled'} aria-label="${dayLabel(k)}${s ? ` ${s.total}문장${s.hard ? ', 어려웠던 날' : ''}` : ''}"><i>${dateOf(k).getDate()}</i><b>${s ? s.total : ''}</b>${s?.hard ? '<em></em>' : ''}</button>`;
+      }).join('')}</div>
+      <p class="muted small">숫자는 그날 공부한 문장 수예요. 날짜를 누르면 그날 문장을 복습할 수 있어요. <span class="hard-dot"></span> 많이 틀린 날 (한 번에 OK 70% 미만)</p>
+      <div id="dayBox">${dayBoxHTML(daySel)}</div>
+      ${!first || first === today ? '<p class="muted small">날짜별 기록은 이 기능이 생긴 뒤부터 쌓여요.</p>' : ''}</div>`);
+  $('#toCards').onclick = () => go('review/cards');
+  $('#calPrev').onclick = () => { monthOff--; keepScroll(reviewHome); };
+  $('#calNext').onclick = () => { monthOff++; keepScroll(reviewHome); };
+  $$('[data-day]').forEach(b => b.onclick = () => { daySel = b.dataset.day; keepScroll(reviewHome); });
+  $$('[data-run]').forEach(b => b.onclick = () => { dayRun = { id: '', left: [] }; go('review/' + b.dataset.run); });
+}
+function dayBoxHTML(key) {
+  const day = store.days[key];
+  if (!day) return '';
+  const s = dayStat(day), all = dayItems(key).length, wrong = dayItems(key, true).length, t = store.tests['D' + key];
+  const order = lid => { const i = ALL.findIndex(l => l.id === lid); return i < 0 ? 1e9 : i; };
+  return `<div class="day-box"><b>${dayLabel(key)}</b>${s.hard ? ' <span class="wrong-badge">어려웠던 날</span>' : ''}
+    <div class="small">공부한 문장 ${s.total} · 말한 문장 ${s.said}${s.said ? ` · 한 번에 OK ${s.clean}/${s.said}` : ''}${s.heard ? ` · 듣기만 ${s.heard}` : ''}</div>
+    <ul class="small">${Object.entries(day).sort((a, b) => order(a[0]) - order(b[0])).map(([lid, m]) => {
+      const x = dayStat({ [lid]: m }), l = lessonOf(lid), f = FORMS.find(f => 'F-' + f.id === lid);
+      return `<li>${l ? `${lessonLabel(l)} <span class="muted">${escapeHTML(l.pattern)}</span>` : f ? `활용 연습 <span class="muted">${escapeHTML(f.title)}</span>` : '기타'} · ${x.total}문장${x.wrong ? ` <span class="ng-txt">(틀림 ${x.wrong})</span>` : ''}</li>`;
+    }).join('')}</ul>
+    ${t ? `<div class="small muted">지난 복습: ${t.n}문제 중 ${t.ok}개 OK (${dayLabel(dayKey(new Date(t.at)))})</div>` : ''}
+    <div class="row">${all ? `<button class="btn primary" data-run="${key}/all">🔁 이날 문장 복습 (${all})</button>` : ''}${wrong ? `<button class="btn" data-run="${key}/wrong">틀린 문장만 (${wrong})</button>` : ''}</div></div>`;
+}
+// 날짜별 복습: 한 번에 10문제, 남은 문장은 이어서
+const DAY_Q = 10;
+let dayRun = { id: '', left: [] };
+function dayTestScreen(key, mode) {
+  const id = key + '/' + mode, items = dayItems(key, mode === 'wrong');
+  if (!items.length) return go('review');
+  if (dayRun.id !== id || !dayRun.left.length) dayRun = { id, left: shuffle(items) };
+  const queue = dayRun.left.splice(0, DAY_Q), left = dayRun.left.length;
+  speakTest({
+    queue, hints: TEST_HINTS, title: `${dayLabel(key)} ${mode === 'wrong' ? '틀린 문장' : '공부한 문장'} 복습`,
+    again: () => dayTestScreen(key, mode), againText: left ? `이어서 복습 (남은 ${left}문장)` : '처음부터 다시',
+    exitText: '복습 화면', exit: 'review',
+    onFinish: (ok, n) => { store.tests['D' + key] = { ok, n, at: Date.now() }; save(); },
+  });
+}
+
 function reviewScreen() {
   let queue = dueCards().sort(() => Math.random() - 0.5).slice(0, 10);
   let correct = 0, missed = [], hintsUsed = 0, listensUsed = 0;
@@ -1253,11 +1353,11 @@ function reviewScreen() {
     if (i >= queue.length) {
       save();
       render(`<div class="card center"><div class="big-emoji">✨</div><h2>${queue.length}개 중 ${correct}개 OK</h2>
-        <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">한 번 더</button><button class="btn" id="home">홈</button></div></div>
-        ${missedHTML(missed)}`);
+        <div class="row center">${missed.length ? `<button class="btn primary" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn ${missed.length ? '' : 'primary'}" id="again">한 번 더</button><button class="btn" id="home">복습 화면</button></div></div>
+        ${missedHTML(missed, c => lessonIdOfCard(c.id))}`);
       bindMissed(missed, c => lessonIdOfCard(c.id));
       if (missed.length) $('#retry').onclick = () => { queue = missed; missed = []; correct = 0; hintsUsed = 0; listensUsed = 0; showCard(0, true); };
-      $('#again').onclick = () => reviewScreen(); $('#home').onclick = () => go('');
+      $('#again').onclick = () => reviewScreen(); $('#home').onclick = () => go('review');
       return;
     }
     const c = queue[i];
@@ -1736,8 +1836,8 @@ function settingsScreen() {
     info.textContent = ok ? '✅ 동기화 완료 (' + new Date().toLocaleTimeString('ko-KR') + ')' : '⚠️ ' + (syncStatus.error || '토큰을 먼저 넣어주세요');
   };
   $('#reset').onclick = () => {
-    if (confirm('진도, 복습 카드, 오답 기록을 모두 지울까요? 되돌릴 수 없어요.')) {
-      store.progress = {}; store.cards = []; store.stats = {}; store.heard = {}; store.drillPage = {}; store.tests = {}; save(); go('');
+    if (confirm('진도, 복습 카드, 오답 기록, 날짜별 기록을 모두 지울까요? 되돌릴 수 없어요.')) {
+      store.progress = {}; store.cards = []; store.stats = {}; store.heard = {}; store.drillPage = {}; store.tests = {}; store.days = {}; save(); go('');
     }
   };
 }
@@ -1746,7 +1846,7 @@ function settingsScreen() {
 initSync({ store, save, token: () => S().ghToken, fix: fixSpelling, onChanged: () => {
   fixVocab();
   // 통화·설정·복습·시험 중이거나 질문 창이 열려 있으면 화면을 다시 그리지 않음 (하던 일이 끊김)
-  if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|vquiz|forms)/.test(location.hash)) return;
+  if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|vquiz|forms)/.test(location.hash)) return;
   keepScroll(route);
 } });
 route();

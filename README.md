@@ -17,6 +17,9 @@
 - `app/forms.js` – 활용 연습 데이터와 규칙 표
 - `app/answers.js` – 채점, 정답으로 인정하는 다른 표현과 차이 설명
 - `app/why.js` – 틀린 이유 설명 (말투·시제·조사·끝말·단어)
+- `app/polite.js` – 반말 문장의 정중체 모양 만들기 (말투만 다른 답 알아보기)
+- `app/words.js` – 테스트의 낯선 단어 고르기 (N5 목록과 기준)
+- `app/days.js` – 날짜별 공부 기록
 - `app/speech.js` – 읽어주기(TTS), 음성인식(ja-JP 고정 / ko-KR 버튼), 발음 비교
 - `app/yomi.js` – 채점용 읽기 표 (한자마다 가능한 읽기, 12月·20日·3人 같은 숫자 읽기)
 - `app/tutor.js` – AI 튜터(Claude): 한국어 질문, 문장 첨삭, 전화 회화

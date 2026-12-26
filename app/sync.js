@@ -1,9 +1,11 @@
 // 기기 간 동기화: 사용자의 GitHub 비공개 gist 하나에 학습 기록을 저장하고, 기기마다 합쳐서 씀.
 // 서버가 없는 앱이라 GitHub 토큰(gist 권한만)을 기기마다 한 번 입력. API 키 같은 설정값은 동기화하지 않음.
 
+import { mergeDays } from './days.js';
+
 const API = 'https://api.github.com';
 const FILE = 'nihongo-data.json';
-const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests'];
+const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests', 'days'];
 
 let ctx = null;          // { store, save(fromSync), token(), fix(data), onChanged() }
 let timer = null, busy = false;
@@ -77,6 +79,7 @@ export function merge(a, b) {
   o.vocab = list(a.vocab, b.vocab, x => x.w, 'v:');
   o.tests = { ...b.tests }; // 과 테스트 점수는 최근 것
   for (const [k, t] of Object.entries(a.tests || {})) if (!(o.tests[k]?.at > t.at)) o.tests[k] = t;
+  o.days = mergeDays(a.days, b.days);
   o.usage = { ...b.usage };
   for (const [k, u] of Object.entries(a.usage || {})) {
     const w = o.usage[k];

@@ -2,7 +2,8 @@
 // 같은 한국어를 다르게 옮길 수 있는 경우(조용한 방이 좋아요 → 〜がいいです / 〜が好きです)를 정답으로 인정한다.
 // 먼저 수업 문장과 비교하고, OK가 아닐 때만 아래 표현들과 다시 비교한다. (표기는 漢字[よみ])
 import { scoreAttempt, toSurface } from './speech.js';
-import { explain } from './why.js';
+import { explain, POLITE as ANY_POLITE } from './why.js';
+import { politeOf } from './polite.js';
 
 // 정답으로 인정하되, 느낌이 조금 다르면 함께 보여주는 설명
 const N = {
@@ -193,6 +194,18 @@ export function judge(target, heard, threshold, { alts = false, ko = '' } = {}) 
     }
     if (best && (r.grade !== 'ok' || best.score >= 1)) return best;
   }
-  const { reasons, meaning } = explain(target, r);
-  return { ...r, why: reasons, grade: meaning && r.grade === 'ok' ? 'close' : r.grade };
+  const { reasons, meaning, polite } = explain(target, r);
+  const reg = otherRegister(target, heard, threshold, { alts, ko });
+  if (reg) return { ...r, reg, why: reasons, grade: 'close' };
+  return { ...r, why: reasons, grade: (meaning || polite) && r.grade === 'ok' ? 'close' : r.grade };
+}
+// 말투만 다르고 뜻은 맞는 답인지: 반말 문제에 정중체로 답했거나 그 반대. 문제의 말투('casual' · 'polite')를 돌려줌, 아니면 ''
+// 반말 쪽을 정중체로 바꿔서(polite.js) 정중체 쪽과 비교한다
+function otherRegister(target, heard, threshold, { alts, ko }) {
+  const wantPolite = ANY_POLITE.test(target), other = heard.filter(h => ANY_POLITE.test(h) !== wantPolite);
+  if (!other.length) return '';
+  const same = (t, hs) => { const a = scoreAttempt(t, hs, threshold); if (a.grade !== 'ok' || a.expKana.slice(-3) !== a.gotKana.slice(-3)) return false; /* 끝 모양이 다르면 부정·시제가 다를 수 있음 */ const e = explain(t, a); return !e.meaning && !e.form; };
+  const targets = alts ? [target, ...variantsOf(target, ko)] : [target];
+  if (wantPolite) { const hs = other.flatMap(politeOf); return targets.some(t => same(t, hs)) ? 'polite' : ''; }
+  return [...new Set(targets.flatMap(politeOf))].some(t => same(t, other)) ? 'casual' : '';
 }
