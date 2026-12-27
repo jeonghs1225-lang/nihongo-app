@@ -89,11 +89,30 @@ ${RUBY_RULE}
 }
 
 // ---- 전화 회화 ----
+// 발화 뒤에 붙이는 음성인식 참고 정보: 쉬어 간 곳과 다른 후보. 단어만 던지면 1순위가 엉뚱한 말일 때가 많아서 AI가 함께 보고 짐작함
+export function hearNotes(segs = []) {
+  const clean = s => s.replace(/[\s()（）\n]+/g, ' ').trim();
+  const out = [];
+  if (segs.length > 1) out.push(`(끊어 말한 곳: ${segs.map(s => clean(s.alts[0])).join(' / ')})`);
+  const others = segs.filter(s => s.lang === 'ja').map(s => {
+    const [first, ...rest] = [...new Set(s.alts.map(clean).filter(Boolean))];
+    return rest.length ? `${segs.length > 1 ? `${first} → ` : ''}${rest.slice(0, 3).join(', ')}` : '';
+  }).filter(Boolean).slice(0, 6);
+  if (others.length) out.push(`(다른 후보: ${others.join(' / ')})`);
+  return out.length ? '\n' + out.join('\n') : '';
+}
+
 // 친구 대화와 롤플레잉이 함께 쓰는 규칙: 학습자 발화의 형식과 교정
 const HEAR_RULES = `매 턴 학습자의 발화를 받는다. 형식: [ja] 일본어 발화 / [mix] 일본어로 말하다 모르는 단어만 한국어로 말한 발화 (《》 안이 한국어) / [ko] 한국어 발화 / [start] 시작.
 음성인식 결과라 글자가 조금 틀릴 수 있으니 의도를 짐작해서 자연스럽게 받는다. "うーん"은 ううん(아니)을 잘못 적은 것일 때가 많으니 문맥으로 판단한다. [ja] 안에 뜻이 안 통하는 가타카나가 있으면 한국어 단어를 말한 것일 수 있다 (예: スハク = 수학).
+발화 뒤에 (끊어 말한 곳: …)과 (다른 후보: …)가 붙을 수 있다. 학습자가 한 말이 아니라 음성인식의 참고 정보다. 1순위 글자로 뜻이 안 통하면 다른 후보와 비슷한 소리의 단어(예: につも → 荷物[にもつ])까지 생각해서 문맥에 맞는 말을 고른다. 이 정보 자체는 언급하거나 교정하지 않는다.
 - [ja]: 의미가 통하지 않거나 문법이 틀린 표현이 있으면 가장 중요한 것 하나만 correction에 넣는다 (음성인식 표기 차이는 무시). 없으면 null.
-- [mix]: 먼저 뜻을 알아듣고 reply_ja로 대화를 이어간다. 그리고 항상 correction을 채운다: right에는 발화 전체를 일본어로만 고친 한 문장, explain_ko에는 한국어로 말한 단어의 일본어 (예: "수학 = 数学[すうがく]"). 문법도 틀렸으면 함께 고치고 짧게 덧붙인다.`;
+- [mix]: 먼저 뜻을 알아듣고 reply_ja로 대화를 이어간다. 그리고 항상 correction을 채운다: right에는 발화 전체를 일본어로만 고친 한 문장, explain_ko에는 한국어로 말한 단어의 일본어 (예: "수학 = 数学[すうがく]"). 문법도 틀렸으면 함께 고치고 짧게 덧붙인다.
+- 단어만 던진 발화 ([ja]·[mix] 모두. 예: "電車、荷物、大変です" = 전철에 짐을 두고 내렸어요): 문장이 안 떠올라 아는 단어만 늘어놓은 것이다. 못 알아들었다고 하지 말고, 단어들과 앞의 대화를 합쳐 가장 그럴듯한 뜻을 짐작한다.
+   · 뜻이 거의 확실하면 그 뜻으로 받아 reply_ja로 대화를 이어간다. 두 가지 이상으로 들리면 reply_ja를 はい・いいえ로 답할 수 있는 쉬운 확인 질문 하나로 한다 (예: 電車[でんしゃ]に荷物[にもつ]を忘[わす]れましたか). 짐작이 아예 안 되면 どこ・何[なに] 같은 쉬운 질문 하나로 묻는다.
+   · 항상 correction을 채운다: guess_ko에는 짐작한 뜻을 한국어 한 문장으로, right에는 그 뜻의 쉬운 일본어 한 문장, explain_ko에는 빠졌던 핵심 단어 1~2개 (예: "두고 오다 = 忘[わす]れる"). wrong은 빈 문자열. 짐작이 아예 안 되면 correction은 null.
+   · 학습자가 아니라고 하면 앞의 짐작을 버리고 다시 짐작한다.
+   · "はい", "コーヒー", "昨日です"처럼 질문에 대한 자연스러운 짧은 대답은 여기에 해당하지 않는다. 이런 때와 보통 문장에서는 guess_ko를 빈 문자열로 둔다.`;
 
 // 롤플레잉 한 순서. done: 이미 해낸 목표 번호(1부터)
 export function roleplaySystem({ rp, index, patterns, done = [] }) {
@@ -121,13 +140,13 @@ ${HEAR_RULES}
 - [start]: 이 순서의 상황을 시작하는 상대역의 첫마디를 한다. 그 앞의 대화는 앞 순서의 기록이니, 인원이나 이름처럼 이어지는 정보만 참고한다.
 
 목표 판단 (goals_done):
-- 이 순서가 시작된 뒤 지금까지 학습자가 [ja]나 [mix]로 뜻이 통하게 해낸 목표의 번호를 모두 적는다. 문법이 조금 틀려도 뜻이 통하면 해낸 것이다. 한 문장으로 여러 목표를 해낼 수도 있다.
+- 이 순서가 시작된 뒤 지금까지 학습자가 [ja]나 [mix]로 뜻이 통하게 해낸 목표의 번호를 모두 적는다. 문법이 조금 틀리거나 단어만 늘어놓았어도 뜻이 통하면 해낸 것이다. 네가 확인 질문을 했으면 학습자가 맞다고 한 뒤에 해낸 것으로 본다. 한 문장으로 여러 목표를 해낼 수도 있다.
 - [ko]로만 말한 것과 네가 대신 말한 것은 넣지 않는다.
 - 이번 발화로 목표를 모두 해냈으면 reply_ja는 새 질문 없이 이 순서를 자연스럽게 마무리하는 말로 한다. 다음 순서의 내용은 시작하지 않는다.
 - 이미 모두 해낸 뒤에 말을 걸면 짧게 받아 준다.
 
 반드시 아래 JSON 하나만 출력:
-{"reply_ja":"","reply_ko":"(reply_ja의 한국어 번역)","correction":null|{"wrong":"","right":"(한자마다 漢字[よみ])","yomi":"(right 전체를 히라가나로)","explain_ko":""},"ko_intent":null|"translate"|"question","suggest_ja":"(한자마다 漢字[よみ])","suggest_yomi":"(suggest_ja 전체를 히라가나로)","ko_answer":"","goals_done":[]}`;
+{"reply_ja":"","reply_ko":"(reply_ja의 한국어 번역)","correction":null|{"wrong":"","right":"(한자마다 漢字[よみ])","yomi":"(right 전체를 히라가나로)","explain_ko":"","guess_ko":"(단어만 던진 발화일 때만 짐작한 뜻)"},"ko_intent":null|"translate"|"question","suggest_ja":"(한자마다 漢字[よみ])","suggest_yomi":"(suggest_ja 전체를 히라가나로)","ko_answer":"","goals_done":[]}`;
 }
 
 // news: 최근 소식을 찾아서 먼저 들려주는 대화
@@ -153,7 +172,7 @@ ${search ? '- 답이 최근 소식이거나 사실 확인이 필요하면 web_se
 - 쉬운 말로 풀 수 없을 만큼 전문적이거나 복잡한 주제(예: 자세한 법률·의료·경제 이론)면 억지로 답하지 않는다. reply_ja에 여기서 이야기하기에는 조금 어렵다고 쉬운 일본어로 말하고 관련된 쉬운 질문을 하나 건넨다. 이때 too_hard를 true로 한다.
 
 반드시 아래 JSON 하나만 출력:
-{"reply_ja":"","reply_ko":"(reply_ja의 한국어 번역)","correction":null|{"wrong":"","right":"(한자마다 漢字[よみ])","yomi":"(right 전체를 히라가나로)","explain_ko":""},"ko_intent":null|"translate"|"question"|"topic"|"talk","suggest_ja":"(한자마다 漢字[よみ])","suggest_yomi":"(suggest_ja 전체를 히라가나로)","ko_answer":"","too_hard":false}`;
+{"reply_ja":"","reply_ko":"(reply_ja의 한국어 번역)","correction":null|{"wrong":"","right":"(한자마다 漢字[よみ])","yomi":"(right 전체를 히라가나로)","explain_ko":"","guess_ko":"(단어만 던진 발화일 때만 짐작한 뜻)"},"ko_intent":null|"translate"|"question"|"topic"|"talk","suggest_ja":"(한자마다 漢字[よみ])","suggest_yomi":"(suggest_ja 전체를 히라가나로)","ko_answer":"","too_hard":false}`;
 }
 
 export async function conversationTurn({ apiKey, model, system, history, tag, search }) {

@@ -375,3 +375,7 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .sync-code { margin: 4px 0 8px; padding: 12px; text-align: center; font-family: ui-monospace, Consolas, monospace; font-size: 1.35rem; font-weight: 700; letter-spacing: .04em; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; background: var(--hero); border: 1px dashed var(--hero-line); border-radius: 10px; }
 .sync-warn { display: block; width: 100%; font: inherit; text-align: left; border: 0; cursor: pointer; }
 .bk-part { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .bk-part .row { margin-top: 8px; }
+
+/* 27차: 전화 회화에서 AI 말의 한국어 뜻은 눌러야 보임 */
+.ko-tap { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 6px 0; font: inherit; cursor: pointer; }
+.bubble .ko-tap:not(.on) { opacity: .75; font-size: .82rem; }

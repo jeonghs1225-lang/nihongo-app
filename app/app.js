@@ -15,7 +15,7 @@ import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
   speak, speakMixed, speakLong, stopSpeaking, setVolume, listen, switchListening, clearListening, pauseListening, resumeListening, stopListening, recognitionSupported, voicesFor,
 } from './speech.js';
-import { askInLesson, conversationSystem, roleplaySystem, conversationTurn, setUsageHook } from './tutor.js';
+import { askInLesson, hearNotes, conversationSystem, roleplaySystem, conversationTurn, setUsageHook } from './tutor.js';
 
 // ---------- 저장소 ----------
 const KEY = 'nihongo-app-v1';
@@ -1535,7 +1535,7 @@ function callScreen(id) {
       <p class="muted small">최근 대화 ${CALL_KEEP}개까지 이 기기에 저장돼요. 저장만으로는 비용이 들지 않아요. <button class="btn ghost tiny" id="delAll">모두 지우기</button></p>` : ''}
     <h2>🎭 롤플레잉</h2><p class="muted">일본 여행에서 겪는 상황을 순서대로 연습해요. 순서마다 할 말을 다 하면 다음 순서로 넘어가요. 하던 상황을 누르면 이어서 해요.</p>
     <div class="rps">${ROLEPLAYS.map(r => `<button class="btn rp" data-rp="${r.id}"><b>${r.icon} ${escapeHTML(r.title)}${store.rpDone[r.id] ? ' <span class="rp-ok">✓</span>' : ''}</b>${rpProgress(r)}</button>`).join('')}</div>
-    <h2>💬 ゆき와 대화</h2><p class="muted">친구와 통화하듯 이야기해요. 궁금한 걸 물으면 쉬운 일본어로 답해 줘요.</p>
+    <h2>💬 ゆき와 대화</h2><p class="muted">친구와 통화하듯 이야기해요. 궁금한 걸 물으면 쉬운 일본어로 답해 줘요. 문장이 안 떠오르면 아는 단어만 말해도 짐작해서 받아 주고, 온전한 문장을 글로 보여줘요.</p>
     <div class="topics">${TALKS.map(t => `<button class="btn topic" data-kind="${t.kind}"><b>${t.icon} ${t.t}</b><small>${t.d}${t.kind === 'news' && !S().webSearch ? ' (설정에서 웹 검색을 켜야 소식을 찾아요)' : ''}</small></button>`).join('')}</div>
     <div class="card small cost-card"><b>💰 이번 달 AI 비용</b> ${won(monthUsage().cost)}<div class="muted tinytext">${costNote}</div></div>`);
   const start = c => { store.calls = [c, ...store.calls].slice(0, CALL_KEEP); save(); go('call/' + c.id); };
@@ -1670,12 +1670,14 @@ function callRoom(conv) {
   function draw(x, scroll = true) {
     const d = document.createElement('div');
     d.className = 'bubble ' + ({ 'ko-ans': 'ai ko-ans', 'me-ko': 'me ko' }[x.t] || x.t);
-    if (x.t === 'ai' || x.t === 'suggest') d.innerHTML = `<div class="jp">${toRubyHTML(x.jp)}</div>${yomiHTML(x)}${x.ko ? `<div class="ko">${escapeHTML(x.ko)}</div>` : ''}<button class="btn icon tiny">🔊</button>${x.hard ? '<div class="small muted">💡 전화 회화에서 다루기엔 어려운 주제예요. 더 쉬운 질문으로 바꿔 보세요.</div>' : ''}${x.src?.length ? `<div class="src-list small muted">🔎 찾아본 자료: ${x.src.map(s => `<a href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(s.title)}</a>`).join(' · ')}</div>` : ''}`;
-    else if (x.t === 'fix') d.innerHTML = `<div>✍️ ${x.ko ? '<span class="small">일본어로 말하면:</span>' : x.mix ? '<span class="small">전부 일본어로:</span>' : `<s>${escapeHTML(toSurface(x.wrong))}</s> →`} <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div>${yomiHTML(x)}<div class="small">${toRubyHTML(x.text)}</div>`;
+    if (x.t === 'ai' || x.t === 'suggest') d.innerHTML = `<div class="jp">${toRubyHTML(x.jp)}</div>${yomiHTML(x)}${!x.ko ? '' : x.t === 'ai' ? '<button class="ko ko-tap" aria-expanded="false">👆 눌러서 뜻 보기</button>' : `<div class="ko">${escapeHTML(x.ko)}</div>`}<button class="btn icon tiny">🔊</button>${x.hard ? '<div class="small muted">💡 전화 회화에서 다루기엔 어려운 주제예요. 더 쉬운 질문으로 바꿔 보세요.</div>' : ''}${x.src?.length ? `<div class="src-list small muted">🔎 찾아본 자료: ${x.src.map(s => `<a href="${escapeHTML(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHTML(s.title)}</a>`).join(' · ')}</div>` : ''}`;
+    else if (x.t === 'fix') d.innerHTML = `${x.guess ? `<div>🧩 <span class="small">이렇게 알아들었어요:</span> <b>${escapeHTML(x.guess)}</b></div>` : ''}<div>✍️ ${x.guess ? '<span class="small">문장으로 말하면:</span>' : x.ko ? '<span class="small">일본어로 말하면:</span>' : x.mix ? '<span class="small">전부 일본어로:</span>' : `<s>${escapeHTML(toSurface(x.wrong))}</s> →`} <b>${toRubyHTML(x.jp)}</b> <button class="btn icon tiny">🔊</button></div>${yomiHTML(x)}<div class="small">${toRubyHTML(x.text)}</div>`;
     else if (x.t === 'ko-ans') d.innerHTML = `💬 ${toRubyHTML(x.text)} <button class="btn icon tiny">🔊</button>`;
     else if (x.t === 'sys') d.innerHTML = x.html;
     else d.innerHTML = koPart(escapeHTML(x.text)) + (x.grade ? `<div class="small grade ${x.grade}">${{ ok: '✅ OK', close: '🟡 거의', ng: '🔴 아쉬워요' }[x.grade]} ${x.pct}%</div>` : '');
-    const b = d.querySelector('button');
+    const tap = d.querySelector('.ko-tap');         // AI 말의 한국어 뜻: 누르면 보이고, 다시 누르면 숨김
+    if (tap) tap.onclick = () => { const on = tap.classList.toggle('on'); tap.setAttribute('aria-expanded', on); tap.textContent = on ? x.ko : '👆 눌러서 뜻 보기'; };
+    const b = d.querySelector('.btn');
     if (b) b.onclick = () => { if (listening() && !paused && !pauseTurn()) return; x.t === 'ko-ans' ? sayMixed(x.text) : sayLong(x.jp); };
     log.appendChild(d);
     if (scroll) showEnd();
@@ -1731,7 +1733,7 @@ function callRoom(conv) {
     }
     if (d.ko_intent === 'question' && d.ko_answer) { add({ t: 'ko-ans', text: d.ko_answer }); speakList.push(() => sayMixed(d.ko_answer)); }
     if (d.reply_ja) { add({ t: 'ai', jp: d.reply_ja, ko: d.reply_ko || '', ...(src.length ? { src } : {}), ...(d.too_hard ? { hard: true } : {}) }); speakList.push(() => sayLong(d.reply_ja)); }
-    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, yomi: d.correction.yomi || '', text: d.correction.explain_ko || '', ...(mix ? { mix: true } : {}), ...(ko ? { ko: true } : {}) });
+    if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, yomi: d.correction.yomi || '', text: d.correction.explain_ko || '', ...(d.correction.guess_ko ? { guess: d.correction.guess_ko } : {}), ...(mix ? { mix: true } : {}), ...(ko ? { ko: true } : {}) });
     save();
     return { say: speakList, live: R && rpStepDone(R, rp) ? '' : '🎤를 눌러 대답하세요' };
   }
@@ -1774,9 +1776,9 @@ function callRoom(conv) {
       paused = false; soFar = ''; micUI(now); showLive(false);
     };
     micUI(now); showLive(true); showEnd();
-    let alts = [], langs = [];
+    let alts = [], langs = [], segs = [];
     try {
-      ({ alternatives: alts, langs } = await hear({
+      ({ alternatives: alts, langs, segs } = await hear({
         lang, silenceMs: S().callSilence * 1000, startTimeoutMs: 12000, maxMs: 90000,
         onInterim: t => { soFar = t; showLive(true); showEnd(); },
         onLang: (l, ready) => { if (!alive()) return; now = l; if (ready) clearing = false; paused = false; micUI(l); showLive(ready); },
@@ -1786,13 +1788,13 @@ function callRoom(conv) {
     if (!alive() || busy) return;
     if (!alts.length) { setLive('잘 못 들었어요. 🎤를 눌러 다시 말해 주세요.'); return; }
     const heard = alts[0];
-    if (langs.length > 1) { add({ t: 'me', text: heard }); return send(`[mix] ${heard}`); }
+    if (langs.length > 1) { add({ t: 'me', text: heard }); return send(`[mix] ${heard}${hearNotes(segs)}`); }
     if (langs[0] === 'ko') { add({ t: 'me-ko', text: heard }); return send(`[ko] ${heard}`); }
     if (conv.mode === 'repeat-suggest' && conv.target) {
       const r = scoreAttempt(conv.target, alts, S().threshold);
       add({ t: 'me', text: heard, grade: r.grade, pct: Math.round(r.score * 100) });
     } else add({ t: 'me', text: heard });
-    send(`[ja] ${heard}`);
+    send(`[ja] ${heard}${hearNotes(segs)}`);
   }
 
   $('#cMic').onclick = () => { if (listening()) return stopListening(); userTurn('ja'); };

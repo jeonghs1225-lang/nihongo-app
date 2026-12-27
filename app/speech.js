@@ -430,11 +430,12 @@ export function listen({ lang = 'ja', onInterim, onLang, silenceMs = 2000, start
       if (current) { current.onresult = current.onend = current.onerror = null; try { current.abort(); } catch { } }
       current = null;
       const all = collect();
-      if (!all.length) return resolve({ alternatives: [], langs: [] });
+      if (!all.length) return resolve({ alternatives: [], langs: [], segs: [] });
       const langs = [...new Set(all.map(s => s.lang))];
       // 앞 구간은 1순위로 고정하고 마지막 구간의 후보만 바꿔 여러 후보를 만든다
       const last = all[all.length - 1];
-      resolve({ langs, alternatives: last.alts.map(alt => join([...all.slice(0, -1), { lang: last.lang, alts: [alt] }])) });
+      // segs: 쉬어 가며 말한 구간별 후보 (전화 회화에서 단어만 띄엄띄엄 말했을 때 AI가 짐작하는 데 씀)
+      resolve({ langs, segs: all.map(s => ({ lang: s.lang, alts: s.alts })), alternatives: last.alts.map(alt => join([...all.slice(0, -1), { lang: last.lang, alts: [alt] }])) });
     }
 
     function startOne() {
