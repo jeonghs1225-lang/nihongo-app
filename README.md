@@ -25,6 +25,7 @@
 - `app/yomi.js` – 채점용 읽기 표 (한자마다 가능한 읽기, 12月·20日·3人 같은 숫자 읽기)
 - `app/tutor.js` – AI 튜터(Claude): 한국어 질문, 문장 첨삭, 전화 회화
 - `app/sync.js` – 기기 간 연동 (연동 코드, 암호화, 기록 합치기)
+- `app/backup.js` – 매일 자동 저장과 복구
 - `firebase-rules.json` – 연동 저장소(Firebase Realtime Database)의 보안 규칙
 - `app/app.js` – 화면 (홈·수업·복습·전화 회화·설정)
 
