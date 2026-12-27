@@ -9,7 +9,7 @@ import { logDay, dayStat, dayKey, dayLabel, dateOf, streakOf, hashOf } from './d
 import { ROLEPLAYS, RP_WORDS } from './roleplays.js';
 import { coreHTML } from './core.js';
 import { judge, ALT_TEXTS } from './answers.js';
-import { initSync, syncNow, syncStatus, scheduleSync } from './sync.js';
+import { initSync, syncNow, syncOn, syncStatus, scheduleSync, makeCode, normCode, hasAccount, CODE_MIN, SYNC_READY } from './sync.js';
 import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
   speak, speakMixed, speakLong, stopSpeaking, setVolume, listen, switchListening, clearListening, pauseListening, resumeListening, stopListening, recognitionSupported, voicesFor,
@@ -18,8 +18,8 @@ import { askInLesson, conversationSystem, roleplaySystem, conversationTurn, setU
 
 // ---------- 저장소 ----------
 const KEY = 'nihongo-app-v1';
-const SETTINGS_VER = 3;
-const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, silence: 2.0, callSilence: 3.0, webSearch: true, ghToken: '', ver: SETTINGS_VER };
+const SETTINGS_VER = 4;
+const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true, rate: 1.0, voiceJa: '', threshold: 0.85, silence: 2.0, callSilence: 3.0, webSearch: true, ver: SETTINGS_VER };
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
@@ -31,6 +31,7 @@ const store = (() => {
   const v = s.settings.ver || 1;
   if (v < 2) s.settings.rate = 1.0;          // 기본 읽기 속도 상향
   if (v < 3) s.progress = {};                // 탭만 눌러서 생긴 "완료"는 무효 (이제 실제 학습량으로 판정)
+  if (v < 4) { delete s.settings.ghToken; delete s.syncGistId; } // GitHub 동기화 → 연동 코드로 바꿈
   s.settings.ver = SETTINGS_VER;
   return s;
 })();
@@ -545,6 +546,7 @@ function homeScreen() {
   const due = dueCards().length;
   render(`
     ${!recognitionSupported ? '<div class="banner">⚠️ 이 브라우저는 음성인식을 지원하지 않아요. 안드로이드 Chrome 또는 iPhone Safari에서 열어주세요.</div>' : ''}
+    <div id="syncWarn"></div>
     <section class="hero">
       <div class="hero-row">
         <button class="btn big" id="toReview"><span>🔁 복습${due ? ` <span class="badge">${due}</span>` : ''}</span><small>${todayLine()}</small></button>
@@ -581,6 +583,7 @@ function homeScreen() {
     ${!closed || openedLessons(L).length ? levelTestBtn(L) : '' /* 접으면 설명 바로 아래, 펼치면 수업 목록 맨 밑 */}`;
     }).join('')}
   `);
+  drawSyncWarn();
   $('#toReview').onclick = () => go('review');
   $('#toCall').onclick = () => go('call');
   $('#toSaved').onclick = () => go('saved');
@@ -1823,15 +1826,63 @@ function callRoom(conv) {
 let settingsDraft = null;
 const settingsDirty = () => !!settingsDraft && Object.keys(settingsDraft).some(k => settingsDraft[k] !== (store.settings[k] ?? ''));
 function saveSettings() {
-  const tokenChanged = settingsDraft.ghToken !== (store.settings.ghToken || '');
   Object.assign(store.settings, settingsDraft);
-  if (tokenChanged) store.syncGistId = null;
   save(true); applyFurigana();
-  if (tokenChanged && store.settings.ghToken) syncNow();
+}
+// ---------- 기기 간 연동 (연동 코드) ----------
+// 다른 설정과 달리 "저장"을 누르지 않아도 바로 적용. store.sync = { code, v, h, at }는 이 기기에만 저장
+const syncText = () => syncStatus.error ? '⚠️ ' + escapeHTML(syncStatus.error) : store.sync?.at ? `✅ 마지막 연동: ${new Date(store.sync.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : '아직 연동 전이에요';
+const syncBoxHTML = () => !SYNC_READY ? '<h3>📱💻 기기 간 연동</h3><p class="muted small">준비 중이에요.</p>' : `<h3>📱💻 기기 간 연동</h3>${syncOn() ? `
+    <div class="muted small">내 연동 코드</div>
+    <div class="sync-code" id="codeShow">${escapeHTML(store.sync.code)}</div>
+    <div class="row"><button class="btn" id="codeCopy">📋 복사</button><button class="btn" id="syncGo">🔄 지금 연동</button><button class="btn ghost" id="codeOff">연결 끊기</button></div>
+    <p class="small" id="syncInfo">${syncText()}</p>
+    <p class="muted small">다른 기기에서도 설정을 열고 이 코드를 넣으세요. 앱을 열 때와 공부한 뒤에 자동으로 합쳐져요. <b>코드를 아는 사람은 내 기록을 볼 수 있으니</b> 다른 사람에게 알려 주지 마세요.</p>` : `
+    <p class="muted small">노트북과 휴대폰에 같은 <b>연동 코드</b>를 넣으면 진도·복습·모은 문장·단어장이 합쳐져요. 한쪽 기록이 다른 쪽을 덮어쓰지 않아요.</p>
+    <button class="btn primary wide" id="codeNew">🔗 새 연동 코드 만들기</button>
+    <label>이미 코드가 있거나 직접 정하고 싶다면<input type="text" id="codeIn" placeholder="예: K7QM-3XPD-9RTA" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <div class="row"><button class="btn" id="codeJoin">연결</button></div>
+    <p class="small" id="syncInfo"></p>`}
+    <p class="muted tinytext">기록은 코드로 암호화해서 인터넷 저장소에 올려요. API 키, 설정, 전화 회화 내용은 올라가지 않고 기기마다 따로 있어요.</p>`;
+function bindSyncBox() {
+  if (!SYNC_READY) return;
+  const info = t => { const el = $('#syncInfo'); if (el) el.innerHTML = t; };
+  const redraw = () => { const box = $('#syncBox'); if (box) { box.innerHTML = syncBoxHTML(); bindSyncBox(); } };
+  const connect = async code => {
+    store.sync = { code, v: 0, h: '', at: 0 }; save(true); redraw(); info('연동 중…');
+    const ok = await syncNow(); redraw();
+    toast(ok ? '✅ 연결했어요. 다른 기기에도 같은 코드를 넣어 주세요.' : '⚠️ 아직 연동하지 못했어요');
+  };
+  if (syncOn()) {
+    $('#codeCopy').onclick = async () => {
+      try { await navigator.clipboard.writeText(store.sync.code); toast('📋 코드를 복사했어요'); }
+      catch { getSelection().selectAllChildren($('#codeShow')); toast('코드를 길게 눌러 복사해 주세요'); }
+    };
+    $('#syncGo').onclick = async () => { info('연동 중…'); await syncNow(); info(syncText()); };
+    $('#codeOff').onclick = () => {
+      if (!confirm('이 기기의 연결을 끊을까요?\n이 기기의 기록은 그대로 남아요. 다시 연결하려면 코드가 필요하니 적어 두세요.')) return;
+      delete store.sync; syncStatus.error = ''; save(true); redraw();
+    };
+    return;
+  }
+  $('#codeNew').onclick = () => connect(makeCode());
+  $('#codeIn').onkeydown = e => { if (e.key === 'Enter') $('#codeJoin').click(); };
+  $('#codeJoin').onclick = async () => {
+    const code = $('#codeIn').value.trim(), btn = $('#codeJoin'), len = [...normCode(code)].length;
+    if (len < CODE_MIN) return info(`⚠️ 코드는 ${CODE_MIN}글자 이상이어야 해요. 지금은 ${len}글자예요. (띄어쓰기와 -는 빼고 셈)`);
+    btn.disabled = true; info('코드를 확인하는 중…');
+    try {
+      const had = await hasAccount(code);
+      if (!btn.isConnected) return; // 확인하는 사이 다른 화면으로 감
+      info('');
+      if (had || confirm('이 코드로 저장된 기록이 아직 없어요.\n\n다른 기기의 코드를 넣은 거라면 [취소]를 누르고 오타가 없는지 확인해 주세요.\n처음 쓰는 코드라면 [확인]을 눌러 시작하세요.')) return connect(code);
+    } catch (e) { info('⚠️ ' + escapeHTML(e.message)); }
+    btn.disabled = false;
+  };
 }
 function settingsScreen() {
-  const { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, webSearch, ghToken = '' } = S();
-  const s = settingsDraft = { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, webSearch, ghToken };
+  const { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, webSearch } = S();
+  const s = settingsDraft = { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, webSearch };
   const jaVoices = voicesFor('ja');
   render(`<h1>⚙️ 설정</h1>
     <div class="card">
@@ -1853,7 +1904,7 @@ function settingsScreen() {
       <label class="inline"><input type="checkbox" id="webS" ${s.webSearch ? 'checked' : ''}> 전화 회화에서 궁금한 것을 물으면 웹 검색하기</label>
       <p class="muted small">필요할 때만 AI가 검색해요. 검색 1번에 약 15원과 찾은 글을 읽는 비용이 더 들어요.</p>
       <p class="small"><b>💰 이번 달 비용</b> ${(m => m.calls ? `${won(m.cost)}<br><span class="muted">${m.calls}회 · 입력 ${m.input.toLocaleString()} / 출력 ${m.output.toLocaleString()} 토큰</span>` : '아직 없음')(monthUsage())}</p>
-      <p class="muted tinytext">${costNote} 동기화를 켜면 기기별 사용량을 더해서 보여줘요.</p>
+      <p class="muted tinytext">${costNote} 기기를 연동하면 기기별 사용량을 더해서 보여줘요.</p>
     </div>
     <div class="card">
       <h3>표시·음성</h3>
@@ -1868,23 +1919,9 @@ function settingsScreen() {
       <label>말 끝 대기 시간 · 전화 회화 <span id="csilV">${s.callSilence}초</span><input type="range" id="csil" min="1" max="8" step="0.5" value="${s.callSilence}"></label>
       <p class="muted small">전화 회화에서 이 시간 동안 조용하면 말이 끝난 걸로 봐요. 🎤를 다시 누르면 바로 보내요.</p>
     </div>
-    <div class="card">
-      <h3>기기 간 동기화 (선택)</h3>
-      <p class="muted small">PC와 휴대폰에서 진도·복습·오답·모은 문장·단어장을 같이 쓰려면, 두 기기 모두에 같은 GitHub 토큰을 넣으세요. 기록은 내 GitHub의 <b>비공개 gist</b> 하나에 저장되고, 앱을 열 때와 공부한 뒤 자동으로 합쳐져요. API 키 같은 설정은 올라가지 않아요.</p>
-      <details class="small"><summary>토큰 만드는 법 (1분)</summary>
-        <ol>
-          <li>github.com 로그인 → 오른쪽 위 프로필 → <b>Settings</b></li>
-          <li>왼쪽 맨 아래 <b>Developer settings</b> → <b>Personal access tokens</b> → <b>Tokens (classic)</b></li>
-          <li><b>Generate new token (classic)</b> → Note: "nihongo-sync", Expiration: 원하는 기간</li>
-          <li>권한은 <b>gist 하나만</b> 체크 → Generate → 나온 토큰(ghp_로 시작)을 복사해 아래에 붙여넣기</li>
-          <li>휴대폰에서도 같은 토큰을 붙여넣으면 끝. 토큰은 이 기기 브라우저에만 저장돼요.</li>
-        </ol></details>
-      <label>GitHub 토큰<input type="password" id="ghToken" value="${escapeHTML(s.ghToken || '')}" placeholder="ghp_..." autocomplete="off"></label>
-      <div class="row"><button class="btn" id="syncNow">🔄 지금 동기화</button></div>
-      <p class="muted small" id="syncInfo">${syncStatus.error ? '⚠️ ' + escapeHTML(syncStatus.error) : syncStatus.last ? '마지막 동기화: ' + new Date(syncStatus.last).toLocaleTimeString('ko-KR') : s.ghToken ? '아직 동기화 전' : '토큰을 넣으면 켜져요'}</p>
-    </div>
+    <div class="card" id="syncBox">${syncBoxHTML()}</div>
     <div class="card"><h3>데이터</h3><button class="btn danger" id="reset">진도·복습·오답 기록 초기화</button>
-      <p class="muted small">모은 문장과 단어장은 지워지지 않아요. 동기화를 켜 두었다면 다른 기기의 기록이 다시 합쳐질 수 있어요.</p></div>
+      <p class="muted small">모은 문장과 단어장은 지워지지 않아요. 기기를 연동 중이면 저장된 기록이 다시 합쳐지니, 먼저 모든 기기의 연결을 끊고 초기화하세요.</p></div>
     <div class="save-bar"><span class="small" id="dirtyMsg"></span><button class="btn primary" id="saveSet">저장</button></div>`);
   const changed = () => {
     const d = settingsDirty();
@@ -1903,14 +1940,7 @@ function settingsScreen() {
   $('#th').oninput = e => { s.threshold = Number(e.target.value); $('#thV').textContent = Math.round(s.threshold * 100) + '%'; changed(); };
   $('#sil').oninput = e => { s.silence = Number(e.target.value); $('#silV').textContent = s.silence + '초'; changed(); };
   $('#csil').oninput = e => { s.callSilence = Number(e.target.value); $('#csilV').textContent = s.callSilence + '초'; changed(); };
-  $('#ghToken').oninput = e => { s.ghToken = e.target.value.trim(); changed(); };
-  $('#syncNow').onclick = async () => {
-    const info = $('#syncInfo');
-    if (s.ghToken !== (store.settings.ghToken || '')) { info.textContent = '토큰이 바뀌었어요. 아래 저장을 먼저 눌러 주세요.'; return; }
-    info.textContent = '동기화 중…';
-    const ok = await syncNow();
-    info.textContent = ok ? '✅ 동기화 완료 (' + new Date().toLocaleTimeString('ko-KR') + ')' : '⚠️ ' + (syncStatus.error || '토큰을 먼저 넣어주세요');
-  };
+  bindSyncBox();
   $('#reset').onclick = () => {
     if (confirm('진도, 복습 카드, 오답 기록, 날짜별 기록, 어려운 수업 표시를 모두 지울까요? 되돌릴 수 없어요.')) {
       store.progress = {}; store.cards = []; store.stats = {}; store.heard = {}; store.drillPage = {}; store.tests = {}; store.days = {}; store.marks = {}; save(); go('');
@@ -1918,8 +1948,10 @@ function settingsScreen() {
   };
 }
 
-// 동기화: 앱을 열 때·화면을 떠날 때·공부한 뒤 15초 후
-initSync({ store, save, token: () => S().ghToken, fix: fixSpelling, onChanged: () => {
+// 연동: 앱을 열 때·화면을 떠나거나 돌아올 때·인터넷이 다시 연결될 때·공부한 뒤 15초 후
+const syncWarn = () => syncOn() && syncStatus.error && !syncStatus.offline ? '<button class="banner sync-warn">⚠️ 기기 연동이 안 되고 있어요. 눌러서 확인하기</button>' : '';
+const drawSyncWarn = () => { if (syncOn() && $('#syncInfo')) $('#syncInfo').innerHTML = syncText(); const el = $('#syncWarn'); if (el) { el.innerHTML = syncWarn(); $$('.sync-warn').forEach(b => b.onclick = () => go('settings')); } };
+initSync({ store, save, fix: fixSpelling, onStatus: drawSyncWarn, onChanged: () => {
   fixVocab();
   // 통화·설정·복습·시험 중이거나 질문 창이 열려 있으면 화면을 다시 그리지 않음 (하던 일이 끊김)
   if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|vquiz|forms)/.test(location.hash) || (vocabHide && location.hash === '#vocab')) return;
@@ -1927,5 +1959,6 @@ initSync({ store, save, token: () => S().ghToken, fix: fixSpelling, onChanged: (
 } });
 route();
 syncNow();
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') syncNow(); });
+document.addEventListener('visibilitychange', () => syncNow());
+window.addEventListener('online', () => syncNow());
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js');

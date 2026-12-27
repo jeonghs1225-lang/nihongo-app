@@ -1,44 +1,84 @@
-// 기기 간 동기화: 사용자의 GitHub 비공개 gist 하나에 학습 기록을 저장하고, 기기마다 합쳐서 씀.
-// 서버가 없는 앱이라 GitHub 토큰(gist 권한만)을 기기마다 한 번 입력. API 키 같은 설정값은 동기화하지 않음.
+// 기기 간 연동: 같은 "연동 코드"를 넣은 기기끼리 학습 기록을 합쳐서 씀.
+// 저장소는 Firebase Realtime Database(REST). 코드에서 계정 주소와 암호 열쇠를 만들고, 기록은 암호화해서 올림.
+// 그래서 저장소에는 코드도, 알아볼 수 있는 내용도 남지 않음. API 키 같은 설정값은 올리지 않음.
+// 저장 모양: accounts/<주소>/<앱> = { v: 번호, d: 암호문 }. 번호는 저장할 때마다 1씩 커짐.
+// 두 기기가 동시에 올리면 저장소 규칙(firebase-rules.json)이 늦은 쪽을 거절 → 다시 받아 합친 뒤 올림
 
-import { mergeDays } from './days.js';
+import { mergeDays, hashOf } from './days.js';
 
-const API = 'https://api.github.com';
-const FILE = 'nihongo-data.json';
+const DB = 'https://learn-nihongo-c5ff4-default-rtdb.asia-southeast1.firebasedatabase.app'; // Realtime Database 주소 (비밀이 아님. 읽고 쓰려면 연동 코드가 있어야 함). 비어 있으면 연동 기능이 꺼짐
+const APP = 'nihongo';              // 같은 코드를 다른 앱에서도 쓸 수 있게 앱마다 따로 저장
 const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests', 'days', 'marks'];
+export const CODE_MIN = 12;
+export const SYNC_READY = !!DB;
 
-let ctx = null;          // { store, save(fromSync), token(), fix(data), onChanged() }
-let timer = null, busy = false;
-export const syncStatus = { last: 0, error: '' };
+let ctx = null;          // { store, save(fromSync), fix(data), onChanged(), onStatus() }. store.sync = { code, v, h, at }
+let timer = null, running = null, again = false;
+export const syncStatus = { error: '', offline: false };
 
 export function initSync(c) { ctx = c; }
+export const syncOn = () => !!(DB && ctx?.store.sync?.code);
 export function scheduleSync() {
-  if (!ctx || !ctx.token()) return;
+  if (!syncOn()) return;
   clearTimeout(timer); timer = setTimeout(syncNow, 15000);
 }
 
 const pick = s => Object.fromEntries(KEYS.map(k => [k, s[k]]));
 const max = (x, y) => Math.max(x || 0, y || 0);
+// 순서만 다른 기록을 같은 것으로 보기 위한 비교용 글자
+const canon = o => Array.isArray(o) ? `[${o.map(canon).sort().join()}]`
+  : o && typeof o === 'object' ? `{${Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(o[k])).join()}}`
+  : JSON.stringify(o) ?? 'null';
 
-async function gh(path, opts = {}) {
-  const r = await fetch(API + path, {
-    ...opts,
-    headers: { Authorization: 'Bearer ' + ctx.token(), Accept: 'application/vnd.github+json', ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
-  });
-  if (r.status === 401) throw new Error('토큰이 올바르지 않아요 (401). 설정에서 다시 확인해 주세요.');
-  if (!r.ok) { const e = new Error('GitHub 오류 ' + r.status); e.status = r.status; throw e; }
+// ---------- 연동 코드 ----------
+// 띄어쓰기·하이픈·대소문자는 달라도 같은 코드
+export const normCode = s => String(s || '').normalize('NFKC').toUpperCase().replace(/[\s\-‐-―−]/g, '');
+const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // 헷갈리는 0·O·1·I·L은 뺌
+export function makeCode() {
+  const n = crypto.getRandomValues(new Uint32Array(CODE_MIN));
+  return [...n].map(x => LETTERS[x % LETTERS.length]).join('').replace(/(.{4})(?=.)/g, '$1-');
+}
+const bytes = s => new TextEncoder().encode(s);
+let keys = null; // 코드로 만든 { code, id: 계정 주소, key: 암호 열쇠 }. 일부러 느리게 만들어서 코드를 마구 넣어 보기 어렵게 함
+async function keysOf(code) {
+  if (keys?.code === code) return keys;
+  const raw = await crypto.subtle.importKey('raw', bytes(code), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes('sync-code v1'), iterations: 300000 }, raw, 384));
+  const id = [...bits.slice(0, 16)].map(x => x.toString(16).padStart(2, '0')).join('');
+  return keys = { code, id, key: await crypto.subtle.importKey('raw', bits.slice(16), 'AES-GCM', false, ['encrypt', 'decrypt']) };
+}
+
+// ---------- 암호화 (압축 → AES-GCM → 글자) ----------
+const pipe = async (data, stream) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer());
+async function seal(text, key) {
+  const zip = typeof CompressionStream === 'function', iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = zip ? await pipe(bytes(text), new CompressionStream('gzip')) : bytes(text);
+  const enc = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data));
+  let s = '';
+  for (const part of [iv, enc]) for (let i = 0; i < part.length; i += 8192) s += String.fromCharCode(...part.subarray(i, i + 8192));
+  return (zip ? 'z' : 'p') + btoa(s);
+}
+async function unseal(d, key) {
+  try {
+    const all = Uint8Array.from(atob(d.slice(1)), c => c.charCodeAt(0));
+    const data = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, key, all.slice(12)));
+    return JSON.parse(new TextDecoder().decode(d[0] === 'z' ? await pipe(data, new DecompressionStream('gzip')) : data));
+  } catch { throw new Error('저장된 기록을 읽지 못했어요. 브라우저를 최신 버전으로 업데이트해 주세요.'); }
+}
+
+async function call(path, opts = {}) {
+  let r;
+  try { r = await fetch(`${DB}/accounts/${path}.json`, { cache: 'no-store', ...opts }); }
+  catch { throw Object.assign(new Error('인터넷에 연결되지 않았어요. 연결되면 자동으로 다시 해요.'), { offline: true }); }
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('저장소가 거절했어요. 저장소 규칙을 확인해 주세요.'), { denied: true });
+  if (!r.ok) throw new Error(`저장소 오류 (${r.status}). 잠시 뒤에 다시 해 주세요.`);
   return r.json();
 }
 
-async function findGist() {
-  if (ctx.store.syncGistId) return ctx.store.syncGistId;
-  for (let page = 1; page <= 3; page++) {
-    const list = await gh(`/gists?per_page=100&page=${page}`);
-    const g = list.find(x => x.files && x.files[FILE]);
-    if (g) return g.id;
-    if (list.length < 100) break;
-  }
-  return null;
+// 이 코드로 저장된 기록이 있는지 (오타로 새 계정이 생기지 않게 연결 전에 확인)
+export async function hasAccount(code) {
+  const { id } = await keysOf(normCode(code));
+  return !!(await call(`${id}/${APP}/v`));
 }
 
 // 두 기기의 기록 합치기: 진도·정답 기록은 더 많이 한 쪽, 목록은 합집합(삭제 기록 반영)
@@ -91,32 +131,40 @@ export function merge(a, b) {
   return o;
 }
 
-export async function syncNow({ retried = false } = {}) {
-  if (!ctx || !ctx.token() || busy) return false;
-  busy = true;
-  try {
-    let id = await findGist();
-    let remote = null;
-    if (id) {
-      const g = await gh('/gists/' + id);
-      const f = g.files[FILE];
-      if (f) remote = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content);
-    }
-    const before = JSON.stringify(pick(ctx.store));
-    const merged = remote ? merge(pick(ctx.store), remote) : pick(ctx.store);
+// 지금 연동. 이미 하는 중이면 그 결과를 기다리고, 그 사이 바뀐 것은 조금 뒤에 다시 올림
+export function syncNow() {
+  if (!syncOn()) return Promise.resolve(false);
+  if (running) { again = true; return running; }
+  clearTimeout(timer);
+  running = run(ctx.store.sync).then(() => { syncStatus.error = ''; syncStatus.offline = false; return true; }, e => {
+    syncStatus.error = e.message; syncStatus.offline = !!e.offline; return false;
+  }).finally(() => { running = null; ctx.onStatus?.(); if (again) { again = false; scheduleSync(); } });
+  return running;
+}
+async function run(st) {
+  const { id, key } = await keysOf(normCode(st.code)), path = `${id}/${APP}`;
+  for (let refused = -1; ; ) {
+    let v = (await call(path + '/v')) || 0, remote = null;
+    if (v && v !== st.v) { const got = await call(path); v = got.v; remote = await unseal(got.d, key); }
+    if (ctx.store.sync !== st) return; // 그 사이 연결을 끊음
+    // 여기부터 기록을 바꿔 넣을 때까지는 멈추지 않음 (그 사이에 푼 문제가 사라지지 않게)
+    const before = canon(pick(ctx.store)), merged = remote ? merge(pick(ctx.store), remote) : pick(ctx.store);
     if (ctx.fix) ctx.fix(merged);
     Object.assign(ctx.store, merged);
-    const content = JSON.stringify({ ...merged, savedAt: Date.now() });
-    if (id) await gh('/gists/' + id, { method: 'PATCH', body: JSON.stringify({ files: { [FILE]: { content } } }) });
-    else id = (await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'nihongo-app 학습 기록 (자동 동기화)', public: false, files: { [FILE]: { content } } }) })).id;
-    ctx.store.syncGistId = id;
+    const now = canon(merged), h = hashOf(now), text = JSON.stringify(merged);
     ctx.save(true);
-    syncStatus.last = Date.now(); syncStatus.error = '';
-    if (JSON.stringify(merged) !== before) ctx.onChanged();
-    return true;
-  } catch (e) {
-    if (e.status === 404 && ctx.store.syncGistId && !retried) { ctx.store.syncGistId = null; busy = false; return syncNow({ retried: true }); }
-    syncStatus.error = e.message;
-    return false;
-  } finally { busy = false; }
+    if (now !== before) ctx.onChanged();
+    if (remote ? now !== canon(remote) : !v || v !== st.v || h !== st.h) {
+      const body = JSON.stringify({ v: v + 1, d: await seal(text, key) });
+      try { await call(path, { method: 'PUT', body, keepalive: body.length < 60000 }); } // keepalive: 화면을 닫아도 끝까지 보냄
+      catch (e) {
+        if (!e.denied || refused === v) throw e;
+        refused = v; continue; // 다른 기기가 먼저 올림 → 다시 받아서 합침. 번호가 그대로인데 또 거절되면 규칙 문제
+      }
+      v++;
+    }
+    if (ctx.store.sync !== st) return;
+    st.v = v; st.h = h; st.at = Date.now(); ctx.save(true);
+    return;
+  }
 }

@@ -370,3 +370,7 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .vline details { grid-column: 1 / -1; } .vline summary { cursor: pointer; padding: 4px 0; } .vline.hide details { display: none; }
 @media (prefers-color-scheme: dark) { .m1 { --mk-bg: #3a3218; --mk-line: #8a7430; } .m2 { --mk-bg: #3d1e1e; --mk-line: #8f4a4a; } .mk-o { --mk: #58bd7f; } .mk-t { --mk: #e0b04a; } .mk-x { --mk: #ea7a6a; } .omx button.on { color: #14171f; } }
 [class*="rules-t-"] ~ .sentence { padding-top: 36px; } /* 문장이 길어서 오른쪽 위 설명과 겹치지 않게 */
+
+/* 연동 코드 */
+.sync-code { margin: 4px 0 8px; padding: 12px; text-align: center; font-family: ui-monospace, Consolas, monospace; font-size: 1.35rem; font-weight: 700; letter-spacing: .04em; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; background: var(--hero); border: 1px dashed var(--hero-line); border-radius: 10px; }
+.sync-warn { display: block; width: 100%; font: inherit; text-align: left; border: 0; cursor: pointer; }
