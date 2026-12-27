@@ -23,7 +23,7 @@ export function scheduleSync() {
   clearTimeout(timer); timer = setTimeout(syncNow, 15000);
 }
 
-const pick = s => Object.fromEntries(KEYS.map(k => [k, s[k]]));
+export const pick = s => Object.fromEntries(KEYS.map(k => [k, s[k]]));
 const max = (x, y) => Math.max(x || 0, y || 0);
 // 순서만 다른 기록을 같은 것으로 보기 위한 비교용 글자
 const canon = o => Array.isArray(o) ? `[${o.map(canon).sort().join()}]`
@@ -49,7 +49,7 @@ async function keysOf(code) {
 }
 
 // ---------- 암호화 (압축 → AES-GCM → 글자) ----------
-const pipe = async (data, stream) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer());
+export const pipe = async (data, stream) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer());
 async function seal(text, key) {
   const zip = typeof CompressionStream === 'function', iv = crypto.getRandomValues(new Uint8Array(12));
   const data = zip ? await pipe(bytes(text), new CompressionStream('gzip')) : bytes(text);

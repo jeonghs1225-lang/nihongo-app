@@ -10,6 +10,7 @@ import { ROLEPLAYS, RP_WORDS } from './roleplays.js';
 import { coreHTML } from './core.js';
 import { judge, ALT_TEXTS } from './answers.js';
 import { initSync, syncNow, syncOn, syncStatus, scheduleSync, makeCode, normCode, hasAccount, CODE_MIN, SYNC_READY } from './sync.js';
+import { initBackup, scheduleBackup, backupNow, backupStatus, listBackups, loadBackup, canFolder, chooseFolder, allowFolder, forgetFolder, backupFile, readBackupFile, restore, countOf } from './backup.js';
 import {
   toSurface, toReading, toSpeech, toRubyHTML, rubyInHTML, escapeHTML, registerReadings, scoreAttempt,
   speak, speakMixed, speakLong, stopSpeaking, setVolume, listen, switchListening, clearListening, pauseListening, resumeListening, stopListening, recognitionSupported, voicesFor,
@@ -35,7 +36,7 @@ const store = (() => {
   s.settings.ver = SETTINGS_VER;
   return s;
 })();
-const save = (fromSync = false) => { localStorage.setItem(KEY, JSON.stringify(store)); if (fromSync !== true) scheduleSync(); };
+const save = (fromSync = false) => { localStorage.setItem(KEY, JSON.stringify(store)); if (fromSync !== true) scheduleSync(); scheduleBackup(); };
 const S = () => store.settings;
 save();
 
@@ -546,7 +547,7 @@ function homeScreen() {
   const due = dueCards().length;
   render(`
     ${!recognitionSupported ? '<div class="banner">⚠️ 이 브라우저는 음성인식을 지원하지 않아요. 안드로이드 Chrome 또는 iPhone Safari에서 열어주세요.</div>' : ''}
-    <div id="syncWarn"></div>
+    <div id="syncWarn"></div><div id="backupAsk"></div>
     <section class="hero">
       <div class="hero-row">
         <button class="btn big" id="toReview"><span>🔁 복습${due ? ` <span class="badge">${due}</span>` : ''}</span><small>${todayLine()}</small></button>
@@ -583,7 +584,7 @@ function homeScreen() {
     ${!closed || openedLessons(L).length ? levelTestBtn(L) : '' /* 접으면 설명 바로 아래, 펼치면 수업 목록 맨 밑 */}`;
     }).join('')}
   `);
-  drawSyncWarn();
+  drawSyncWarn(); drawBackupAsk();
   $('#toReview').onclick = () => go('review');
   $('#toCall').onclick = () => go('call');
   $('#toSaved').onclick = () => go('saved');
@@ -1880,6 +1881,50 @@ function bindSyncBox() {
     btn.disabled = false;
   };
 }
+// ---------- 백업과 복구 ----------
+const timeText = t => new Date(t).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const sizeText = b => b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))}KB` : `${(b / 1024 / 1024).toFixed(1)}MB`;
+const countText = n => `완료 ${n.done}과 · 말한 문장 ${n.said} · 단어 ${n.words} · 모은 문장 ${n.saved}`;
+async function drawBackup() {
+  const box = $('#backupBox'); if (!box) return;
+  let list = [], bad = backupStatus.error;
+  try { list = await listBackups(); } catch { bad ||= '이 브라우저에서는 자동 저장을 쓸 수 없어요 (비공개 창인지 확인해 주세요)'; }
+  if (!box.isConnected) return;
+  const day = $('#bkDay', box)?.value, b = backupStatus;
+  box.innerHTML = `<h3>💾 매일 자동 저장</h3>
+    <p class="muted small">앱을 연 날마다 진행 상태를 한 벌씩 저장해요. 기록이 없어지면 날짜를 골라 되돌릴 수 있어요.</p>
+    <p class="small">${bad ? '⚠️ ' + escapeHTML(bad) : list.length ? `✅ 마지막 저장: ${timeText(list[0].at)}<br><span class="muted">${list.length}일치 · 모두 ${sizeText(list.reduce((a, x) => a + x.size, 0))}</span>` : '아직 저장한 기록이 없어요. 공부를 시작하면 저장돼요.'}</p>
+    ${list.length ? `<label>되돌릴 날짜<select id="bkDay">${list.map(x => `<option value="${x.day}" ${x.day === day ? 'selected' : ''}>${dayLabel(x.day)} · 말한 문장 ${x.n.said} · 단어 ${x.n.words}</option>`).join('')}</select></label>
+      <div class="row"><button class="btn" id="bkRestore">↩️ 이날 기록 복구</button></div>` : ''}
+    ${canFolder() ? `<div class="bk-part"><b>📁 노트북 폴더에도 저장</b>
+      ${b.folder ? `<p class="small">${b.folderError ? '⚠️ ' + escapeHTML(b.folderError) : b.ask ? '⚠️ 폴더에 쓰려면 허용이 필요해요.' : `✅ 「${escapeHTML(b.folder)}」 폴더 · 마지막 저장 ${b.folderAt ? timeText(b.folderAt) : '전'}`}</p>
+        <div class="row">${b.ask ? '<button class="btn primary" id="bkAllow">폴더에 저장 허용</button>' : ''}<button class="btn" id="bkFolder">폴더 바꾸기</button><button class="btn ghost" id="bkNoFolder">그만 저장</button></div>`
+        : `<p class="muted small">위의 저장은 브라우저 안에 있어서, 인터넷 사용 기록을 지우면 함께 지워져요. 폴더를 한 번 정해 두면 날마다 파일로도 남아요.</p><div class="row"><button class="btn primary" id="bkFolder">📁 저장할 폴더 정하기</button></div>`}</div>` : ''}
+    <div class="bk-part"><b>📄 파일로 저장하고 복구하기</b>
+      <div class="row"><button class="btn" id="bkSave">⬇️ 지금 상태 저장</button><button class="btn" id="bkOpen">⬆️ 파일에서 복구</button><input type="file" id="bkFile" accept=".gz,.json,application/gzip,application/json" hidden></div></div>
+    <p class="muted tinytext">복구하면 지금 기록과 합쳐요. 지금 있는 기록은 줄어들지 않아요. API 키와 연동 코드는 저장 파일에 들어가지 않아요.</p>`;
+  const recover = async (get, name) => {
+    try {
+      const snap = await get(), n = countOf(snap.data);
+      if (!confirm(`${name} 기록을 되돌릴까요?\n\n${countText(n)}\n\n지금 기록과 합쳐요. 그 뒤에 지운 단어와 모은 문장도 다시 생겨요.`)) return;
+      restore(store, snap); fixSpelling(store); fixVocab(); save();
+      await backupNow(); syncNow();
+      toast(`✅ 복구했어요 · ${countText(countOf(store))}`);
+    } catch (e) { toast('⚠️ ' + e.message); }
+  };
+  const guard = fn => async () => { try { await fn(); } catch (e) { if (e?.name !== 'AbortError') toast('⚠️ 폴더에 저장하지 못했어요'); } drawBackup(); }; // AbortError: 폴더 고르기를 취소함
+  if ($('#bkRestore')) $('#bkRestore').onclick = () => { const d = $('#bkDay').value; recover(() => loadBackup(d), dayLabel(d)); };
+  if ($('#bkFolder')) $('#bkFolder').onclick = guard(chooseFolder);
+  if ($('#bkAllow')) $('#bkAllow').onclick = guard(allowFolder);
+  if ($('#bkNoFolder')) $('#bkNoFolder').onclick = guard(forgetFolder);
+  $('#bkSave').onclick = async () => {
+    const f = await backupFile(), a = document.createElement('a');
+    a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  $('#bkOpen').onclick = () => $('#bkFile').click();
+  $('#bkFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) recover(() => readBackupFile(f), `「${f.name}」`); };
+}
 function settingsScreen() {
   const { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, webSearch } = S();
   const s = settingsDraft = { apiKey, model, furigana, rate, voiceJa, threshold, silence, callSilence, webSearch };
@@ -1920,7 +1965,8 @@ function settingsScreen() {
       <p class="muted small">전화 회화에서 이 시간 동안 조용하면 말이 끝난 걸로 봐요. 🎤를 다시 누르면 바로 보내요.</p>
     </div>
     <div class="card" id="syncBox">${syncBoxHTML()}</div>
-    <div class="card"><h3>데이터</h3><button class="btn danger" id="reset">진도·복습·오답 기록 초기화</button>
+    <div class="card" id="backupBox"><h3>💾 매일 자동 저장</h3></div>
+    <div class="card"><h3>기록 지우기</h3><button class="btn danger" id="reset">진도·복습·오답 기록 초기화</button>
       <p class="muted small">모은 문장과 단어장은 지워지지 않아요. 기기를 연동 중이면 저장된 기록이 다시 합쳐지니, 먼저 모든 기기의 연결을 끊고 초기화하세요.</p></div>
     <div class="save-bar"><span class="small" id="dirtyMsg"></span><button class="btn primary" id="saveSet">저장</button></div>`);
   const changed = () => {
@@ -1940,9 +1986,10 @@ function settingsScreen() {
   $('#th').oninput = e => { s.threshold = Number(e.target.value); $('#thV').textContent = Math.round(s.threshold * 100) + '%'; changed(); };
   $('#sil').oninput = e => { s.silence = Number(e.target.value); $('#silV').textContent = s.silence + '초'; changed(); };
   $('#csil').oninput = e => { s.callSilence = Number(e.target.value); $('#csilV').textContent = s.callSilence + '초'; changed(); };
-  bindSyncBox();
-  $('#reset').onclick = () => {
-    if (confirm('진도, 복습 카드, 오답 기록, 날짜별 기록, 어려운 수업 표시를 모두 지울까요? 되돌릴 수 없어요.')) {
+  bindSyncBox(); drawBackup();
+  $('#reset').onclick = async () => {
+    if (confirm('진도, 복습 카드, 오답 기록, 날짜별 기록, 어려운 수업 표시를 모두 지울까요?\n(지우기 전 상태는 "매일 자동 저장"에 남아요)')) {
+      await backupNow();
       store.progress = {}; store.cards = []; store.stats = {}; store.heard = {}; store.drillPage = {}; store.tests = {}; store.days = {}; store.marks = {}; save(); go('');
     }
   };
@@ -1957,8 +2004,18 @@ initSync({ store, save, fix: fixSpelling, onStatus: drawSyncWarn, onChanged: () 
   if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|vquiz|forms)/.test(location.hash) || (vocabHide && location.hash === '#vocab')) return;
   keepScroll(route);
 } });
+// 매일 자동 저장: 앱을 열 때(연동으로 합치기 전), 공부한 뒤 20초 후, 화면을 떠날 때
+const drawBackupAsk = () => {
+  drawBackup();
+  const el = $('#backupAsk'); if (!el) return;
+  const b = backupStatus;
+  el.innerHTML = b.ask ? '<button class="banner sync-warn">💾 오늘 기록을 노트북 폴더에 저장하려면 여기를 눌러 주세요</button>' : b.folderError ? `<button class="banner sync-warn">⚠️ ${escapeHTML(b.folderError)}</button>` : '';
+  if (el.firstChild) el.firstChild.onclick = () => b.ask ? allowFolder().then(() => { if (!b.ask && !b.folderError) toast('💾 노트북 폴더에 저장했어요'); }) : go('settings');
+};
+initBackup(store, drawBackupAsk);
 route();
+backupNow();
 syncNow();
-document.addEventListener('visibilitychange', () => syncNow());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') backupNow(); syncNow(); });
 window.addEventListener('online', () => syncNow());
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js');

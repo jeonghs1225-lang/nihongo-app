@@ -374,3 +374,4 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 /* 연동 코드 */
 .sync-code { margin: 4px 0 8px; padding: 12px; text-align: center; font-family: ui-monospace, Consolas, monospace; font-size: 1.35rem; font-weight: 700; letter-spacing: .04em; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; background: var(--hero); border: 1px dashed var(--hero-line); border-radius: 10px; }
 .sync-warn { display: block; width: 100%; font: inherit; text-align: left; border: 0; cursor: pointer; }
+.bk-part { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); } .bk-part .row { margin-top: 8px; }
