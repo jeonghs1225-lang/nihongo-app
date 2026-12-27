@@ -1620,7 +1620,7 @@ function callRoom(conv) {
   const search = !R && S().webSearch;
   const news = conv.kind === 'news' || (!conv.kind && conv.topic === '요즘 이슈·뉴스');
   const system = () => R ? roleplaySystem({ rp: R, index: rp.step, patterns, done: rp.done[rp.step] })
-    : conversationSystem({ topic: conv.seed || conv.topic, patterns, casual: learned.some(l => l.level >= 4), search, news });
+    : conversationSystem({ topic: conv.seed || conv.topic, patterns, casual: learned.some(l => l.level > 4 || l.id.startsWith('L3-')), search, news });
   let busy = false;
   let ended = false;
 
