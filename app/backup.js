@@ -32,8 +32,9 @@ export const countOf = d => ({
   said: Object.values(d.stats || {}).reduce((a, m) => a + Object.keys(m).length, 0),
   heard: Object.values(d.heard || {}).reduce((a, x) => a + x.length, 0),
   words: (d.vocab || []).length, saved: (d.saved || []).length,
+  marks: Object.values(d.wmarks || {}).filter(m => m[0]).length, // N5·N4 단어장에 표시한 단어
 });
-const total = n => n.said + n.heard + n.words + n.saved;
+const total = n => n.said + n.heard + n.words + n.saved + (n.marks || 0);
 const snapshot = store => ({ app: 'nihongo', at: Date.now(), data: pick(store), extra: Object.fromEntries(EXTRA.map(k => [k, store[k]])) });
 const pack = async text => typeof CompressionStream === 'function' ? pipe(new TextEncoder().encode(text), new CompressionStream('gzip')) : new TextEncoder().encode(text);
 const unpack = async b => new TextDecoder().decode(b[0] === 0x1f && b[1] === 0x8b ? await pipe(b, new DecompressionStream('gzip')) : b);
@@ -118,7 +119,7 @@ export async function backupFile() {
   const zip = typeof CompressionStream === 'function', b = await pack(JSON.stringify(snapshot(target)));
   return new File([b], `nihongo-${dayKey()}.json${zip ? '.gz' : ''}`, { type: zip ? 'application/gzip' : 'application/json' });
 }
-const TYPES = { progress: 'o', cards: 'a', stats: 'o', heard: 'o', saved: 'a', vocab: 'a', deleted: 'o', usage: 'o', tests: 'o', days: 'o', marks: 'o', lastStep: 'o', drillPage: 'o', rpDone: 'o', calls: 'a', rpCalls: 'o' };
+const TYPES = { progress: 'o', cards: 'a', stats: 'o', heard: 'o', saved: 'a', vocab: 'a', deleted: 'o', usage: 'o', tests: 'o', days: 'o', marks: 'o', wmarks: 'o', lastStep: 'o', drillPage: 'o', rpDone: 'o', calls: 'a', rpCalls: 'o' };
 async function parse(bytes) {
   let s;
   try { s = JSON.parse(await unpack(bytes)); } catch { throw new Error('백업 파일이 아니거나 파일이 깨졌어요.'); }

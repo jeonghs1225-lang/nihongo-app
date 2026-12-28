@@ -1,4 +1,6 @@
-import { LEVELS } from './levels.js';
+import { LEVELS, PLUS } from './levels.js';
+import { PLUS_TESTS, PLUS_POINT_EX, PLUS_MARKS } from './lessons-plus.js';
+import { WORDLISTS, WL_SIZE } from './wordlists.js';
 import { EXTRA } from './lessons-extra.js';
 import { FORMS, FORM_CATS, FORM_LINKS, GROUP_VERBS } from './forms.js';
 import { POINT_EX } from './points-ex.js';
@@ -7,8 +9,9 @@ import { addHintWords, withRuby, hintChunks, MORE as HINT_WORDS } from './hints.
 import { initWords, setLessons, unfamiliar } from './words.js';
 import { logDay, dayStat, dayKey, dayLabel, dateOf, streakOf, hashOf } from './days.js';
 import { ROLEPLAYS, RP_WORDS } from './roleplays.js';
-import { coreHTML } from './core.js';
+import { coreHTML, addMarks } from './core.js';
 import { judge, ALT_TEXTS } from './answers.js';
+import { addSwaps } from './why.js';
 import { initSync, syncNow, syncOn, syncStatus, scheduleSync, makeCode, normCode, hasAccount, CODE_MIN, SYNC_READY } from './sync.js';
 import { initBackup, scheduleBackup, backupNow, backupStatus, listBackups, loadBackup, canFolder, chooseFolder, allowFolder, forgetFolder, backupFile, readBackupFile, restore, countOf } from './backup.js';
 import {
@@ -24,7 +27,7 @@ const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true,
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
-  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.days ??= {}; s.marks ??= {}; s.rpDone ??= {}; s.rpCalls ??= {};
+  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.days ??= {}; s.marks ??= {}; s.wmarks ??= {}; s.rpDone ??= {}; s.rpCalls ??= {};
   // 16차까지 '이어서 하기'에 섞여 있던 롤플레잉을 버튼별로 하나씩 옮김 (가장 최근 것)
   for (const c of s.calls) if (c.rp) s.rpCalls[c.rp.id] ??= c;
   s.calls = s.calls.filter(c => !c.rp); s.deviceId ??= Math.random().toString(36).slice(2, 8);
@@ -60,12 +63,14 @@ setUsageHook((model, u, tag) => {
 const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${usd * 1450 < 10 ? (usd * 1450).toFixed(1) : Math.round(usd * 1450).toLocaleString()}원)`;
 
 // ---------- 수업 데이터 정리 ----------
-const levelClosed = id => store.ui['fold' + id] ?? id >= 4; // 레벨 4부터는 처음에 접어 둠
-const ALL = LEVELS.flatMap(L => L.lessons.map(l => Object.assign(l, { level: L.id })));
-const lessonNum = l => LEVELS[l.level - 1].lessons.indexOf(l) + 1;
+const COURSES = [...LEVELS.slice(0, 3), ...PLUS, ...LEVELS.slice(3)]; // 홈에 보이는 순서: 심화 1~3(id 101~103)은 레벨 3 다음
+const levelClosed = id => store.ui['fold' + id] ?? (id >= 4 && id < 100); // 레벨 4부터는 처음에 접어 둠
+const ALL = COURSES.flatMap(L => L.lessons.map(l => Object.assign(l, { level: L.id })));
+const courseOf = l => COURSES.find(L => L.id === l.level);
+const lessonNum = l => courseOf(l).lessons.indexOf(l) + 1;
 // 제목 예문: |는 줄을 바꿔도 되는 자리, {}는 그 과의 구문 (색을 다르게)
 const exHTML = ex => toRubyHTML(ex).replaceAll('|', '<wbr>').replaceAll('{', '<span class="pt">').replaceAll('}', '</span>');
-const lessonLabel = l => `레벨 ${l.level} · ${lessonNum(l)}과`;
+const lessonLabel = l => `${courseOf(l).name} · ${lessonNum(l)}과`;
 const DRILL_PAGE = 4;     // 바꿔 말하기 한 번에 보여줄 문장 수
 const DRILL_NEED = 4;     // 완료에 필요한 바꿔 말하기 OK 수
 const DONE_AT = 0.8;      // 학습량 80% 이상이면 완료
@@ -97,13 +102,19 @@ registerReadings(ALL.flatMap(l => {
   return [...it.ex, ...it.follow, ...it.drills].map(x => x.jp)
     .concat([...l.drills, ...l.follow].flatMap(d => (d.w || []).map(w => w[0])));
 }).concat(FORMS.flatMap(f => f.items.map(x => x.jp)), Object.values(TESTS).flatMap(t => t.flat().flatMap(x => [...linesOf(x).map(y => y[1]), ...x.w.map(w => w[0])])), ALT_TEXTS, ROLEPLAYS.flatMap(r => [...r.say, ...r.steps.flatMap(s => s.phrases)].map(x => x[0]))));
-const WORD_LIST = [
-  ...ALL.flatMap(l => [...l.kanji.map(([k, r, m]) => [withRuby(k, r), m]), ...[...l.drills, ...l.follow].flatMap(d => d.w || [])]),
-  ...Object.values(TESTS).flat(2).flatMap(x => x.w), ...RP_WORDS,
+const wordsOf = (lessons, tests) => [
+  ...lessons.flatMap(l => [...l.kanji.map(([k, r, m]) => [withRuby(k, r), m]), ...[...l.drills, ...l.follow].flatMap(d => d.w || [])]),
+  ...Object.values(tests).flat(2).flatMap(x => x.w),
 ];
+// 같은 단어는 먼저 나온 뜻을 쓰므로 심화는 맨 뒤에 둠
+const WORD_LIST = [...wordsOf(ALL.filter(l => !l.plus), TESTS), ...RP_WORDS, ...wordsOf(ALL.filter(l => l.plus), PLUS_TESTS)];
+// 심화 수업의 테스트 · 핵심 정리 예문 · 굵은 표시도 다른 수업과 같은 곳에서 찾게 더함
+Object.assign(TESTS, PLUS_TESTS); Object.assign(POINT_EX, PLUS_POINT_EX); addMarks(PLUS_MARKS);
+ALL.filter(l => l.words).forEach(l => addSwaps(l.words.map(([w]) => w))); // 새 단어를 같은 과의 다른 단어로 말하면 틀린 답
+registerReadings([...Object.values(PLUS_POINT_EX).flat().map(x => x[0]), ...Object.values(PLUS_TESTS).flat(2).flatMap(x => [...linesOf(x).map(y => y[1]), ...x.w.map(w => w[0])])]);
 addHintWords(WORD_LIST);
 initWords([...HINT_WORDS, ...WORD_LIST]);
-setLessons(ALL.map(l => { const it = lessonItems(l); return { id: l.id, jps: [...it.ex, ...it.follow, ...it.drills].map(x => x.jp) }; }));
+setLessons(ALL.map(l => { const it = lessonItems(l); return { id: l.id, plus: l.plus, jps: [...it.ex, ...it.follow, ...it.drills].map(x => x.jp) }; }));
 const lessonOf = id => ALL.find(l => l.id === id);
 const lessonIdOfCard = cid => cid.split('-').slice(0, 2).join('-');
 
@@ -226,7 +237,7 @@ function route() {
   if (name === 'settings') return settingsScreen();
   if (name === 'saved') return savedScreen();
   if (name === 'savedtest') return savedTestScreen();
-  if (name === 'vocab') return vocabScreen();
+  if (name === 'vocab') return vocabRoute();
   if (name === 'vquiz') return vquizScreen();
   if (name === 'forms') return formsScreen(a);
   if (name === 'test') return lessonTestScreen(a);
@@ -239,11 +250,12 @@ const drawToTop = () => { toTop.hidden = !!location.hash.replace(/^#\/?/, '') ||
 window.addEventListener('scroll', drawToTop, { passive: true });
 window.addEventListener('hashchange', drawToTop);
 toTop.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
-const homeOrList = name => name === 'saved' ? savedScreen() : name === 'vocab' ? vocabScreen() : homeScreen();
+const homeOrList = name => name === 'saved' ? savedScreen() : name === 'vocab' ? vocabRoute() : homeScreen();
 // 설정·복습 등에서 뒤로 가면 보던 수업으로 돌아감
 document.getElementById('back').onclick = () => {
-  const [here, sub] = location.hash.replace(/^#\/?/, '').split('/');
+  const [here, sub, sub2] = location.hash.replace(/^#\/?/, '').split('/');
   if ((here === 'call' || here === 'review') && sub) return go(here);
+  if (here === 'vocab' && sub2) return go('vocab/' + sub); // N5 3묶음 → N5 전체
   if (here === 'settings') return go(prevHash.slice(1)); // 설정은 항상 보던 화면으로
   go(here !== 'lesson' ? fromLesson.slice(1) : '');
 };
@@ -387,7 +399,7 @@ function wordChip(w, m, { r = '', say: sayText = '', cls = '' } = {}) {
   return `<span class="chip wchip ${cls}" data-say="${escapeHTML(sayText || toReading(w))}" data-w="${escapeHTML(w)}" data-m="${escapeHTML(m)}" data-r="${escapeHTML(r)}">${label}<button class="wstar ${on ? 'on' : ''}" title="단어장에 저장">${on ? '★' : '☆'}</button></span>`;
 }
 function bindWordChips(root, lid) {
-  $$('.wchip .wstar', root).forEach(b => b.onclick = e => {
+  $$('.wchip .wstar, .new-word .wstar', root).forEach(b => b.onclick = e => {
     e.stopPropagation();
     const c = b.parentElement;
     const on = toggleVocab(c.dataset.w, c.dataset.m, lid, c.dataset.r);
@@ -559,7 +571,7 @@ function homeScreen() {
       <button class="btn" id="toVocab">📒 단어장 <span class="badge">${store.vocab.length}</span></button>
       <button class="btn" id="toForms">🔁 활용 연습</button>
     </div>
-    ${LEVELS.map(L => {
+    ${COURSES.map(L => {
       const doneN = L.lessons.filter(l => store.progress[l.id]?.done).length;
       const closed = levelClosed(L.id);
       return `<button class="level-head" data-level="${L.id}" aria-expanded="${!closed}"><h2>${escapeHTML(L.title)} <span class="muted small">${doneN}/${L.lessons.length}${[2, 1].map(k => { const n = L.lessons.filter(l => markOf(l.id) === k).length; return n ? ` ${MARKS[k].slice(0, 2)}${n}` : ''; }).join('')}</span></h2><span class="fold ${closed ? 'closed' : ''}">${closed ? `수업 ${L.lessons.length}개 보기 ▾` : '접기 ▴'}</span></button>
@@ -588,7 +600,7 @@ function homeScreen() {
   $('#toReview').onclick = () => go('review');
   $('#toCall').onclick = () => go('call');
   $('#toSaved').onclick = () => go('saved');
-  $('#toVocab').onclick = () => go('vocab');
+  $('#toVocab').onclick = () => go('vocab' + (WORDLISTS[store.ui.vocabTab] ? '/' + store.ui.vocabTab : '')); // 지난번에 보던 단어장으로
   $('#toForms').onclick = () => go('forms/' + (FORMS.some(f => f.id === store.ui.lastForm) ? store.ui.lastForm : FORMS[0].id));
   $$('.level-head').forEach(b => b.onclick = () => {
     const id = Number(b.dataset.level);
@@ -648,6 +660,11 @@ function pointHTML(h, t, ex, i) {
     </div></div>`;
 }
 
+// 심화 수업의 새 단어 목록 (누르면 발음)
+const newWordsHTML = l => `<div class="card words"><div class="small muted">이번 과의 새 단어 ${l.words.length}개 · 탭하면 발음, ☆는 단어장에 저장</div>
+  <div class="new-words">${l.words.map(([w, m, lv, na]) => { const on = !!vocabOf(w); return `<div class="new-word" data-say="${escapeHTML(toReading(w))}" data-w="${escapeHTML(w)}" data-m="${escapeHTML(m)}" data-r="">
+    <b>${toRubyHTML(w)}${na ? `<small>(${na})</small>` : ''}</b><span>${escapeHTML(m)}</span><small class="lv lv-${lv.toLowerCase()}">${lv}</small><button class="wstar ${on ? 'on' : ''}" title="단어장에 저장">${on ? '★' : '☆'}</button></div>`; }).join('')}</div></div>`;
+
 function lessonScreen(id, step) {
   const lesson = lessonOf(id);
   if (!lesson) return go('');
@@ -655,14 +672,14 @@ function lessonScreen(id, step) {
   step = Math.min(Math.max(step, 0), STEPS.length - 1);
   store.lastStep[id] = step; save();
   const nWrong = wrongItems(lesson).length;
-  const stepper = `<div class="stepper wrap">${STEPS.map((s, i) => `<button class="${i === step ? 'on' : ''}" data-step="${i}">${s}${i === 3 && nWrong ? ` (${nWrong})` : ''}</button>`).join('')}<button id="toTest">📝 테스트${store.tests[id] ? ` ${store.tests[id].ok}/${store.tests[id].n}` : ''}</button></div>`;
+  const stepper = `<div class="stepper wrap">${STEPS.map((s, i) => `<button class="${i === step ? 'on' : ''}" data-step="${i}">${i === 0 && lesson.words ? '단어·예문' : s}${i === 3 && nWrong ? ` (${nWrong})` : ''}</button>`).join('')}<button id="toTest">📝 테스트${store.tests[id] ? ` ${store.tests[id].ok}/${store.tests[id].n}` : ''}</button></div>`;
   const nav = `<div class="nav">
       ${step > 0 ? '<button class="btn ghost" id="prev">← 이전</button>' : '<span></span>'}
       ${step < STEPS.length - 1 ? '<button class="btn primary" id="next">다음 →</button>' : '<button class="btn primary" id="toHome">홈으로</button>'}
     </div>`;
   const head = `<div class="lesson-head">
     <div class="lesson-hero">
-      <div class="small hero-label">${lessonLabel(lesson)} · 이번 과에서 배울 구문 <span id="heroMark">${markTag(id)}</span></div>
+      <div class="small hero-label">${lessonLabel(lesson)} · 이번 과에서 배울 ${lesson.words ? '단어' : '구문'} <span id="heroMark">${markTag(id)}</span></div>
       ${lesson.ex ? `<h1 class="ex">${exHTML(lesson.ex)}</h1><div class="hero-pat">${escapeHTML(lesson.pattern)}</div>` : `<h1>${escapeHTML(lesson.pattern)}</h1>`}
       <div class="hero-ko">${escapeHTML(lesson.ko)} <span class="muted small">· ${escapeHTML(lesson.title)}</span></div>
       ${lesson.parts ? `<div class="parts">${lesson.parts.map(([a, b]) => `<span class="part"><b>${toRubyHTML(a)}</b><small>${toRubyHTML(b)}</small></span>`).join('<span class="plus">+</span>')}</div>` : ''}
@@ -673,17 +690,17 @@ function lessonScreen(id, step) {
 
   if (step === 0) {
     koMode = 'play';
-    const pastDialogs = lesson.review ? LEVELS[lesson.level - 1].lessons.filter(l => l !== lesson).flatMap(l => l.examples.filter(e => e.lines).map(e => ({ e, l }))) : [];
-    body = `<div class="card words"><div class="small muted">이번 과의 한자 · 탭하면 발음, ☆는 단어장에 저장</div>
-        <div class="chips">${lesson.kanji.map(([k, r, m]) => wordChip(k, m, { r, say: r.split('/')[0], cls: 'kanji' })).join('')}</div></div>
-      <p class="guide">📌에서 구문을 먼저 보고, 🔊를 누르면 발음과 함께 뜻이 나와요.<br>🗣 연습은 점수·기록 없이 몇 번이든, 🎤 채점은 진도와 오답 노트에 기록돼요.</p>
+    const pastDialogs = lesson.review ? courseOf(lesson).lessons.filter(l => l !== lesson).flatMap(l => l.examples.filter(e => e.lines).map(e => ({ e, l }))) : [];
+    body = `${lesson.words ? newWordsHTML(lesson) : `<div class="card words"><div class="small muted">이번 과의 한자 · 탭하면 발음, ☆는 단어장에 저장</div>
+        <div class="chips">${lesson.kanji.map(([k, r, m]) => wordChip(k, m, { r, say: r.split('/')[0], cls: 'kanji' })).join('')}</div></div>`}
+      <p class="guide">${lesson.words ? '새 단어를 먼저 듣고, 📌에서 어떻게 쓰는지 보세요. 🔊를 누르면 발음과 함께 뜻이 나와요.' : '📌에서 구문을 먼저 보고, 🔊를 누르면 발음과 함께 뜻이 나와요.'}<br>🗣 연습은 점수·기록 없이 몇 번이든, 🎤 채점은 진도와 오답 노트에 기록돼요.</p>
       ${lesson.examples.map(exampleBlock).join('')}
       <div class="card summary"><h3>📝 이번 과 핵심 정리</h3>
         ${lesson.points.map(([h, t], i) => pointHTML(h, t, POINT_EX[id]?.[i], i)).join('')}
         ${FORM_LINKS[id] ? `<div class="form-links"><span class="small muted">이 활용을 더 연습하려면</span>${FORM_LINKS[id].map(k => `<button class="btn" data-form="${k}">🔁 ${escapeHTML(FORMS.find(f => f.id === k).title)} 연습하기</button>`).join('')}</div>` : ''}</div>
       ${pastDialogs.length ? `<details class="card past"><summary><b>📚 지난 과 대화 모음 (${pastDialogs.length}편)</b></summary>
         ${pastDialogs.map(({ e, l }) => dialogBlock(e.lines, { idx: `${lessonNum(l)}과 · `, note: e.note })).join('')}</details>` : ''}
-      ${lesson.review ? levelTestBtn(LEVELS[lesson.level - 1]) : ''}`;
+      ${lesson.review ? levelTestBtn(courseOf(lesson)) : ''}`;
   } else if (step === 1) {
     koMode = 'grade';
     body = `<p class="guide">예문과 다른 새 문장이에요. 🔊로 듣고 🎤로 따라 말하세요. 뜻은 말하고 나면 보여요. 중간에 잠깐 쉬어도 괜찮아요.</p>
@@ -867,8 +884,9 @@ function lessonTestScreen(id) {
   // 지난번에 끝낸 세트의 다음 세트 (예전 기록에는 set이 없음 = 1세트)
   const last = store.tests[id];
   const set = last ? ((last.set || 0) + 1) % TESTS[id].length : 0;
+  const own = new Set((l.words || []).map(([w]) => toSurface(w))); // 심화: 이 과에서 배운 단어는 "낯선 단어"로 미리 보여주지 않음
   speakTest({
-    queue: shuffle(TESTS[id][set].map(x => ({ ...x, w: unfamiliar(linesOf(x).map(y => y[1]), id, x.w), lid: id }))), hints: TEST_HINTS, labels: false, markLid: id, title: `${lessonLabel(l)} 테스트 ${set + 1}세트`, pattern: l.pattern.includes('종합') ? '' : l.pattern,
+    queue: shuffle(TESTS[id][set].map(x => ({ ...x, w: unfamiliar(linesOf(x).map(y => y[1]), id, x.w).filter(([w]) => !own.has(toSurface(w))), lid: id }))), hints: TEST_HINTS, labels: false, markLid: id, title: `${lessonLabel(l)} 테스트 ${set + 1}세트`, pattern: l.words || l.pattern.includes('종합') ? '' : l.pattern,
     again: () => lessonTestScreen(id), againText: '다른 세트 풀기',
     ...(fromLesson ? { exitText: '수업으로', exit: fromLesson.slice(1) } : { exitText: '수업 목록', exit: '' }),
     onFinish: (ok, n) => { store.tests[id] = { ok, n, at: Date.now(), set }; save(); },
@@ -880,7 +898,7 @@ const LEVEL_Q = 10, LEVEL_DIALOGS = 2; // 10문제 중 대화는 2개
 const openedLessons = L => L.lessons.filter(l => l.id in store.lastStep || store.progress[l.id] || store.heard[l.id]);
 const levelTestBtn = L => {
   const t = store.tests['LV' + L.id];
-  return `<button class="btn wide level-test" data-lt="${L.id}">🎲 레벨 ${L.id} 복습 테스트 <small>${openedLessons(L).length ? '배운 과에서 ' : ''}랜덤 ${LEVEL_Q}문제${t ? ` · 지난번 ${t.ok}/${t.n}` : ''}</small></button>`;
+  return `<button class="btn wide level-test" data-lt="${L.id}">🎲 ${L.name} 복습 테스트 <small>${openedLessons(L).length ? '배운 과에서 ' : ''}랜덤 ${LEVEL_Q}문제${t ? ` · 지난번 ${t.ok}/${t.n}` : ''}</small></button>`;
 };
 const bindLevelTestBtn = () => $$('.level-test').forEach(b => b.onclick = () => go('leveltest/' + b.dataset.lt));
 const levelAsked = new Set(); // 앱을 켠 뒤 이미 낸 문제: 다시 할 때 새 문제부터
@@ -900,12 +918,12 @@ function mixQueue(from) {
   return shuffle([...dialogs, ...drills]);
 }
 function levelTestScreen(n) {
-  const L = LEVELS.find(x => x.id === n);
+  const L = COURSES.find(x => x.id === n);
   if (!L) return go('');
   const opened = openedLessons(L), from = opened.length ? opened : L.lessons;
   speakTest({
     queue: mixQueue(from), hints: TEST_HINTS,
-    title: `레벨 ${L.id} 복습 · ${from.length < L.lessons.length ? `배운 ${from.length}과` : `${from.length}과 전체`}에서`,
+    title: `${L.name} 복습 · ${from.length < L.lessons.length ? `배운 ${from.length}과` : `${from.length}과 전체`}에서`,
     again: () => levelTestScreen(n), againText: '다른 문제 풀기',
     ...(fromLesson ? { exitText: '수업으로', exit: fromLesson.slice(1) } : { exitText: '수업 목록', exit: '' }),
     onFinish: (ok, cnt) => { store.tests['LV' + L.id] = { ok, n: cnt, at: Date.now() }; save(); },
@@ -1014,6 +1032,17 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
 }
 
 // ---------- 단어장 ----------
+// 주소: vocab 내 단어장 / vocab/n5 전체 / vocab/n5/3 3묶음 / vocab/n5/hard △·✕만
+function vocabRoute() {
+  const [, k, sub] = location.hash.replace(/^#\/?/, '').split('/'), tab = WORDLISTS[k] ? k : '';
+  if ((store.ui.vocabTab || '') !== tab) { store.ui.vocabTab = tab; save(); }
+  return !tab ? vocabScreen() : sub ? wordGroupScreen(tab, sub) : wordListScreen(tab);
+}
+const vocabTabs = on => `<div class="v-tabs">${[['', '내 단어장', store.vocab.length], ...Object.entries(WORDLISTS).map(([k, L]) => [k, L.name, L.items.length])]
+  .map(([k, name, n]) => `<button class="${k === on ? 'on' : ''}" data-tab="${k}" aria-pressed="${k === on}">${name} <small>${n}</small></button>`).join('')}</div>`;
+const bindVocabTabs = () => $$('[data-tab]').forEach(b => b.onclick = () => go('vocab' + (b.dataset.tab ? '/' + b.dataset.tab : '')));
+const markCount = marks => { const n = k => marks.filter(m => m === k).length; return `<span class="mk-o">○ ${n('o')}</span> <span class="mk-t">△ ${n('t')}</span> <span class="mk-x">✕ ${n('x')}</span> <span class="muted">표시 안 함 ${n('')}</span>`; };
+const omxHTML = mk => `<div class="omx">${Object.entries(VMARKS).map(([k, [s, name]]) => `<button class="mk-${k} ${mk === k ? 'on' : ''}" data-mk="${k}" aria-label="${name}">${s}</button>`).join('')}</div>`;
 let vocabHide = false; // true: 뜻을 가리고 한 줄씩 외우기
 // 외우기 표시 x.mk: o 외움 / t 애매 / x 모름
 const VMARKS = { o: ['○', '외웠어요'], t: ['△', '애매해요'], x: ['✕', '몰라요'] };
@@ -1027,19 +1056,20 @@ const vocabSay = x => (x.r ? x.r.split('/')[0] : toReading(x.w));
 function vocabScreen() {
   const list = store.vocab;
   if (!list.length) {
-    render(`<h1>📒 단어장</h1><div class="card center"><div class="big-emoji">📒</div>
+    render(`<h1>📒 단어장</h1>${vocabTabs('')}<div class="card center"><div class="big-emoji">📒</div>
       <p>아직 저장한 단어가 없어요.</p><p class="muted small">수업의 한자·단어 모음에서 단어 옆 ☆를 누르면, 그 단어가 쓰인 예문과 함께 여기에 저장돼요. 다른 과에서 같은 단어를 만나면 그 과의 예문도 아래에 더해져요.</p></div>`);
+    bindVocabTabs();
     return;
   }
   const key = store.ui.vocabSort in VSORTS ? store.ui.vocabSort : 'at', dir = store.ui['vocabDir_' + key] || VSORTS[key].first;
   const sign = dir === 'asc' ? 1 : -1, idx = x => { const i = ALL.findIndex(l => l.id === x.lid); return i < 0 ? 1e9 : i; };
   const by = { at: x => x.at || 0, lesson: idx, mark: x => x.mk === 'x' ? 1 : 0 }[key];
   const view = list.filter(x => key !== 'mark' || x.mk === 't' || x.mk === 'x').sort((a, b) => sign * (by(a) - by(b)) || (b.at || 0) - (a.at || 0));
-  const count = () => { const n = k => store.vocab.filter(x => (x.mk || '') === k).length; return `<span class="mk-o">○ ${n('o')}</span> <span class="mk-t">△ ${n('t')}</span> <span class="mk-x">✕ ${n('x')}</span> <span class="muted">표시 안 함 ${n('')}</span>`; };
+  const count = () => markCount(store.vocab.map(x => x.mk || ''));
   const exHTMLs = x => vocabExamples(x).map((e, j) => { const l = lessonOf(e.lid); return `<div class="vex"><button class="btn icon tiny vexplay" data-j="${j}">🔊</button><span class="jp">${toRubyHTML(e.jp)}</span>${l ? `<span class="src">${lessonLabel(l)}</span>` : ''}<div class="ko small">${escapeHTML(e.ko)}</div></div>`; }).join('');
   // 과별로 볼 때는 과가 바뀌는 곳에 과 이름
   const from = (x, i) => { if (key !== 'lesson' || (i && view[i - 1].lid === x.lid)) return ''; const l = lessonOf(x.lid); return `<div class="v-from"><b>${l ? lessonLabel(l) : '기타'}</b> ${l ? escapeHTML(l.pattern) : ''}</div>`; };
-  render(`<h1>📒 단어장 <span class="muted small">${list.length}개</span></h1>
+  render(`<h1>📒 단어장</h1>${vocabTabs('')}
     <button class="btn primary wide" id="vQuiz">📝 단어 시험 보기</button>
     <div class="row"><button class="btn ${vocabHide ? 'primary' : ''}" id="vHide">🙈 뜻 가리고 외우기</button><button class="btn ${vocabHide ? '' : 'primary'}" id="vShow">뜻 보기</button></div>
     <div class="sortbar"><span class="small muted">정렬</span>${Object.entries(VSORTS).map(([k, s]) => `<button class="chip ${k === key ? 'on' : ''}" data-sort="${k}">${s.name}</button>`).join('')}</div>
@@ -1049,13 +1079,14 @@ function vocabScreen() {
     ${view.length ? '' : '<div class="card center muted">△나 ✕로 표시한 단어가 없어요.</div>'}
     ${view.map((x, i) => vocabHide ? `${from(x, i)}<div class="card vocab vline hide mk-${x.mk || 'n'}" data-i="${i}">
         <div class="vq"><button class="vword">${vocabWordHTML(x)}</button><span class="vmean">${escapeHTML(x.m)}</span></div>
-        <div class="omx">${Object.entries(VMARKS).map(([k, [s, name]]) => `<button class="mk-${k} ${x.mk === k ? 'on' : ''}" data-mk="${k}" aria-label="${name}">${s}</button>`).join('')}</div>
+        ${omxHTML(x.mk)}
         <details><summary class="small muted">예문</summary>${exHTMLs(x)}</details></div>`
       : `${from(x, i)}<div class="card vocab" data-i="${i}">
         <div class="vrow"><button class="vword">${vocabWordHTML(x)}</button>
           <span class="vmean">${escapeHTML(x.m)}</span>${x.mk ? `<span class="mk-${x.mk}" title="${VMARKS[x.mk][1]}"><b>${VMARKS[x.mk][0]}</b></span>` : ''}
           <button class="btn icon vdel on" title="단어장에서 빼기">★</button></div>
         ${exHTMLs(x)}</div>`).join('')}`);
+  bindVocabTabs();
   $('#vQuiz').onclick = () => go('vquiz');
   $('#vHide').onclick = () => { vocabHide = true; keepScroll(vocabScreen); };
   $('#vShow').onclick = () => { vocabHide = false; keepScroll(vocabScreen); };
@@ -1083,6 +1114,72 @@ function vocabScreen() {
       removeVocab(x.w); toast('단어장에서 뺐어요');
       keepScroll(vocabScreen);
     };
+  });
+}
+
+// ---------- N5·N4 단어장 (wordlists.js) ----------
+// store.wmarks = { 단어: [o·t·x, 누른 때] }. 표시를 지우면 '' (지운 것도 다른 기기에 전해지게)
+let listHide = true; // 뜻 가리고 외우기가 기본
+const wmarkOf = w => store.wmarks[w]?.[0] || '';
+const groupsOf = L => Array.from({ length: Math.ceil(L.items.length / WL_SIZE) }, (_, i) => L.items.slice(i * WL_SIZE, (i + 1) * WL_SIZE));
+function wordListScreen(k) {
+  const L = WORDLISTS[k], groups = groupsOf(L), marks = L.items.map(x => wmarkOf(x.w)), known = marks.filter(m => m === 'o').length, hard = marks.filter(m => m === 't' || m === 'x').length;
+  // 이어서 할 묶음: 마지막으로 표시한 묶음. 다 표시했으면 그 뒤에서 덜 끝난 묶음
+  const open = i => groups[i].some(x => !wmarkOf(x.w)), last = Math.min((store.ui['wl_' + k] || 1) - 1, groups.length - 1), order = groups.map((_, i) => (last + i) % groups.length);
+  const next = order.find(open) ?? last, started = marks.some(m => m);
+  render(`<h1>📒 단어장</h1>${vocabTabs(k)}
+    <div class="card wl-card"><b>${L.name} 단어 ${L.items.length}개</b> <span class="muted small">자주 쓰는 말부터 ${WL_SIZE}개씩 ${groups.length}묶음</span>
+      <div class="progress"><div style="width:${known / L.items.length * 100}%"></div></div>
+      <div class="v-count">${markCount(marks)}</div>
+      <button class="btn primary wide" id="wlGo">▶ ${next + 1}묶음 ${started ? '이어서 하기' : '시작하기'}</button>
+      ${hard ? `<button class="btn wide" id="wlHard" style="margin-top:8px">△ · ✕만 모아 보기 (${hard})</button>` : ''}</div>
+    <div class="wl-grid">${groups.map((g, i) => { const n = m => g.filter(x => wmarkOf(x.w) === m).length, bar = ['o', 't', 'x'].map(m => `<i class="mk-${m}" style="width:${n(m) / g.length * 100}%"></i>`).join('');
+      return `<button class="wl-tile ${n('') ? '' : 'full'}" data-g="${i + 1}" aria-label="${i + 1}묶음, 외움 ${n('o')}, 애매 ${n('t')}, 모름 ${n('x')}"><b>${i + 1}</b><small>${i * WL_SIZE + 1}~${i * WL_SIZE + g.length}</small><span class="wl-bar">${bar}</span></button>`; }).join('')}</div>
+    <p class="muted small">JLPT에는 공식 단어 목록이 없어서, 널리 쓰는 비공식 목록을 바탕으로 골랐어요. 예문은 레벨 1~3에서 배운 문법만 써요.</p>`);
+  bindVocabTabs();
+  $('#wlGo').onclick = () => go(`vocab/${k}/${next + 1}`);
+  if ($('#wlHard')) $('#wlHard').onclick = () => go(`vocab/${k}/hard`);
+  $$('.wl-tile').forEach(b => b.onclick = () => go(`vocab/${k}/${b.dataset.g}`));
+}
+function wordGroupScreen(k, sub) {
+  const L = WORDLISTS[k], groups = groupsOf(L), hard = sub === 'hard', g = Math.min(Math.max(Number(sub) || 1, 1), groups.length);
+  const all = hard ? L.items.filter(x => /[tx]/.test(wmarkOf(x.w))) : groups[g - 1], skip = !hard && store.ui.wlSkip;
+  const list = skip ? all.filter(x => wmarkOf(x.w) !== 'o') : all; // 표시해도 이 화면을 다시 열 때까지는 줄이 그대로 있음
+  const count = () => markCount(all.map(x => wmarkOf(x.w)));
+  render(`<h1>${L.name} · ${hard ? '△ · ✕만' : g + '묶음'} <span class="muted small">${hard ? all.length + '개' : `${(g - 1) * WL_SIZE + 1}~${(g - 1) * WL_SIZE + all.length}번`}</span></h1>
+    <div class="row"><button class="btn ${listHide ? 'primary' : ''}" id="wHide">🙈 뜻 가리고 외우기</button><button class="btn ${listHide ? '' : 'primary'}" id="wShow">뜻 보기</button></div>
+    ${hard ? '' : `<div class="sortbar"><span class="small muted">보기</span><button class="chip ${skip ? '' : 'on'}" data-skip="">모두</button><button class="chip ${skip ? 'on' : ''}" data-skip="1">○는 빼고</button></div>`}
+    <div class="v-count" id="vCount">${count()}</div>
+    <p class="guide">${listHide ? '줄을 누르면 뜻과 예문이 보여요.' : '단어를 누르면 발음, 🔊로 예문을 들어요.'} 외웠으면 ○, 애매하면 △, 모르면 ✕를 누르세요. 같은 것을 다시 누르면 지워져요.</p>
+    ${list.length ? '' : `<div class="card center muted">${hard ? '△나 ✕로 표시한 단어가 없어요.' : '이 묶음은 모두 ○예요. 👏'}</div>`}
+    ${list.map((x, i) => `<div class="card vocab vline wline ${listHide ? 'hide' : ''} mk-${wmarkOf(x.w) || 'n'}" data-i="${i}">
+        <div class="vq"><button class="vword">${vocabWordHTML(x)}</button><span class="vmean">${escapeHTML(x.m)}</span></div>
+        ${omxHTML(wmarkOf(x.w))}
+        <div class="vex"><button class="btn icon tiny vexplay" aria-label="예문 듣기">🔊</button><span class="jp">${toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div></div></div>`).join('')}
+    <div class="nav">${hard || g === 1 ? '<span></span>' : `<button class="btn ghost" id="wPrev">← ${g - 1}묶음</button>`}${hard || g === groups.length ? `<button class="btn primary" id="wAll">${L.name} 전체 보기</button>` : `<button class="btn primary" id="wNext">${g + 1}묶음 →</button>`}</div>`);
+  const redraw = () => keepScroll(() => wordGroupScreen(k, sub));
+  $('#wHide').onclick = () => { listHide = true; redraw(); };
+  $('#wShow').onclick = () => { listHide = false; redraw(); };
+  $$('[data-skip]').forEach(b => b.onclick = () => { store.ui.wlSkip = !!b.dataset.skip; save(); redraw(); });
+  if ($('#wPrev')) $('#wPrev').onclick = () => go(`vocab/${k}/${g - 1}`);
+  if ($('#wNext')) $('#wNext').onclick = () => go(`vocab/${k}/${g + 1}`);
+  if ($('#wAll')) $('#wAll').onclick = () => go('vocab/' + k);
+  $$('.wline').forEach(card => {
+    const x = list[card.dataset.i];
+    if (listHide) card.onclick = () => card.classList.toggle('hide');
+    $('.vword', card).onclick = e => { e.stopPropagation(); say(vocabSay(x).replace('〜', '')); };
+    $('.vex', card).onclick = e => e.stopPropagation();
+    $('.vexplay', card).onclick = () => say(x.jp);
+    $$('[data-mk]', card).forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const mk = wmarkOf(x.w) === b.dataset.mk ? '' : b.dataset.mk;
+      store.wmarks[x.w] = [mk, Date.now()];
+      if (!hard) store.ui['wl_' + k] = g; // "이어서 하기"는 마지막으로 표시한 묶음부터
+      save();
+      card.className = `card vocab vline wline mk-${mk || 'n'}`; // 표시하면 뜻도 보임
+      $$('[data-mk]', card).forEach(y => y.classList.toggle('on', y.dataset.mk === mk));
+      $('#vCount').innerHTML = count();
+    });
   });
 }
 
@@ -1616,11 +1713,11 @@ function callRoom(conv) {
   const needStart = () => R ? rp.start : !conv.history.length;  // 상대의 첫마디를 아직 못 받음
   const who = R ? '상대가' : 'ゆき가';
   const learned = ALL.filter(l => store.progress[l.id]?.done);
-  const patterns = (learned.length ? learned : ALL.slice(0, 4)).map(l => `${l.pattern} (${l.title})`);
+  const patterns = (learned.length ? learned : ALL.slice(0, 4)).map(l => l.words ? `${l.pattern} 단어 (${l.words.map(([w]) => toSurface(w)).join('·')})` : `${l.pattern} (${l.title})`);
   const search = !R && S().webSearch;
   const news = conv.kind === 'news' || (!conv.kind && conv.topic === '요즘 이슈·뉴스');
   const system = () => R ? roleplaySystem({ rp: R, index: rp.step, patterns, done: rp.done[rp.step] })
-    : conversationSystem({ topic: conv.seed || conv.topic, patterns, casual: learned.some(l => l.level > 4 || l.id.startsWith('L3-')), search, news });
+    : conversationSystem({ topic: conv.seed || conv.topic, patterns, casual: learned.some(l => (l.level > 4 && !l.words) || l.id.startsWith('L3-')), search, news });
   let busy = false;
   let ended = false;
 
@@ -2003,7 +2100,7 @@ const drawSyncWarn = () => { if (syncOn() && $('#syncInfo')) $('#syncInfo').inne
 initSync({ store, save, fix: fixSpelling, onStatus: drawSyncWarn, onChanged: () => {
   fixVocab();
   // 통화·설정·복습·시험 중이거나 질문 창이 열려 있으면 화면을 다시 그리지 않음 (하던 일이 끊김)
-  if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|vquiz|forms)/.test(location.hash) || (vocabHide && location.hash === '#vocab')) return;
+  if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|vquiz|forms|vocab\/n\d\/)/.test(location.hash) || (vocabHide && location.hash === '#vocab')) return;
   keepScroll(route);
 } });
 // 매일 자동 저장: 앱을 열 때(연동으로 합치기 전), 공부한 뒤 20초 후, 화면을 떠날 때

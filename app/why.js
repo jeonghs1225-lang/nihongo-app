@@ -1,9 +1,9 @@
 // 채점 이유: 정답과 말한 문장이 어디가 어떻게 다른지 한국어로 설명한다.
 // 순서: 말투(반말/정중체) → 부정 → 시제 → 끝말(よ·ね·でしょ) → 조사 → 낱말. 많아도 3개까지만.
-// meaning: 뜻이 바뀌는 차이(부정·과거·~고 있다)가 있으면 true → 글자가 비슷해도 OK를 주지 않음
+// meaning: 뜻이 바뀌는 차이(부정·과거·~고 있다, 아들 ↔ 딸 같은 낱말)가 있으면 true → 글자가 비슷해도 OK를 주지 않음
 // polite: 말투(반말/정중체)가 다르면 true → OK가 아님
 // form: 말투나 끝말이 다르면 true → "다른 표현도 정답"으로는 인정하지 않음
-import { toSurface, normalize, escapeHTML } from './speech.js';
+import { toSurface, toReading, normalize, escapeHTML } from './speech.js';
 
 const q = s => `<b>${escapeHTML(s)}</b>`;
 
@@ -73,6 +73,30 @@ function particleTip(want, got, T) {
   return got ? `${want}는 ${PART_KO[want]}, ${got}는 ${PART_KO[got]}예요.` : '';
 }
 
+// ---------- 바꿔 말하면 뜻이 달라지는 낱말 ----------
+// 소리가 비슷하거나 문장이 길면 점수만으로는 걸러지지 않음 (아들 ↔ 딸, 기쁘다 ↔ 슬프다).
+// 한 묶음 안의 다른 낱말로 말했으면 OK를 주지 않음. 심화 수업은 과마다 새 단어 10개가 한 묶음 (app.js에서 더함)
+const SWAPS = [];
+const COMPOUNDS = ['大丈夫', '丈夫', '工夫', '夫婦', '兄弟', '姉妹', '父母', '両親', '母親', '父親', '親切', '親戚', '親友', '親子', '恋人', '恋愛', '彼女', '留守', '迷惑', '感謝', '夢中', '恐怖']; // 이 안의 한자는 그 낱말이 아님
+const dropEnd = s => s.replace(/[うくぐすつぬぶむるい]$/, '');
+// words: 사전형 ['息子[むすこ]', …]
+export const addSwaps = words => SWAPS.push(words.map(w => ({ w: toSurface(w), s: dropEnd(normalize(toSurface(w))), r: dropEnd(normalize(toReading(w))) })).sort((a, b) => b.s.length - a.s.length));
+addSwaps(['父[ちち]', '母[はは]', '兄[あに]', '姉[あね]', '弟[おとうと]', '妹[いもうと]', '祖父[そふ]', '祖母[そぼ]', '夫[おっと]', '妻[つま]', '息子[むすこ]', '娘[むすめ]']);
+function swapOf(target, heard) {
+  for (const set of SWAPS) {
+    const inText = (text, kana) => {
+      let t = normalize(text); const out = [];
+      for (const c of COMPOUNDS) if (!set.some(x => x.s === c)) t = t.replaceAll(c, '_');
+      for (const x of set) for (const k of kana && x.r.length > 2 ? [x.s, x.r] : [x.s]) if (t.includes(k)) { out.push(x); t = t.replaceAll(k, '_'); }
+      return out;
+    };
+    const want = inText(target, false); if (!want.length) continue;
+    const got = inText(heard, true), miss = want.find(x => !got.some(y => y.s === x.s)), extra = got.find(y => !want.some(x => x.s === y.s));
+    if (miss && extra) return [miss, extra];
+  }
+  return null;
+}
+
 export function explain(target, r) {
   if (r.score >= 1 || !r.ops || !r.heard) return { reasons: [], meaning: false, form: false };
   if (r.score < 0.4) return { reasons: ['문장이 많이 달라요. 정답을 듣고 통째로 따라 말해 보세요.'], meaning: false, form: false };
@@ -130,6 +154,14 @@ export function explain(target, r) {
       : `끝말이 달라요. 정답 ${tT ? `${q(tT)}(${TAIL_KO[tT]})` : '없음'} ↔ 말한 것 ${tH ? `${q(tH)}(${TAIL_KO[tH]})` : '없음'}`);
     form = true;
     segs.forEach(s => { if (s.b > exp.length - tT.length || s.a === exp.length) s.done = true; });
+  }
+
+  const swap = swapOf(T, r.heard);
+  if (swap) {
+    const [x, y] = swap;
+    out.push(`단어가 달라요. 정답 ${q(x.w)} ↔ 말한 것 ${q(y.w)}`);
+    meaning = true;
+    segs.forEach(s => { const h = normalize(s.surf); if (h && (h.includes(y.s) || y.s.includes(h) || y.r.includes(s.got))) s.done = true; });
   }
 
   for (const s of segs) {

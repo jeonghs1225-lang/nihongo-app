@@ -379,3 +379,18 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 /* 27차: 전화 회화에서 AI 말의 한국어 뜻은 눌러야 보임 */
 .ko-tap { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 6px 0; font: inherit; cursor: pointer; }
 .bubble .ko-tap:not(.on) { opacity: .75; font-size: .82rem; }
+
+/* 28차: 심화 수업의 새 단어, N5·N4 단어장 */
+.new-words { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0 18px; margin-top: 4px; }
+.new-word { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--soft-line); cursor: pointer; }
+.new-word b { font-size: 1.15rem; line-height: 1.7; } .new-word b small { margin-left: 2px; font-size: .78rem; font-weight: 400; color: var(--muted); } .new-word span { font-size: .95rem; word-break: keep-all; } .new-word .wstar { padding: 6px; }
+.lv { padding: 0 6px; border: 1px solid var(--soft-line); border-radius: 999px; font-size: .7rem; font-weight: 700; color: var(--muted); } .lv-n3 { color: var(--accent); border-color: var(--accent); }
+.v-tabs { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 6px; margin: 8px 0 12px; }
+.v-tabs button { padding: 10px 4px; font: inherit; font-weight: 700; color: var(--muted); background: var(--card); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; } .v-tabs small { font-weight: 400; }
+.v-tabs button.on { color: var(--bg); background: var(--primary); border-color: var(--primary); }
+.wl-card { word-break: keep-all; } .wl-card .v-count { margin-bottom: 10px; }
+.wl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; margin: 12px 0; }
+.wl-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 9px 8px 10px; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; touch-action: manipulation; }
+.wl-tile b { font-size: 1.1rem; } .wl-tile small { font-size: .72rem; color: var(--muted); } .wl-tile.full { border-color: var(--ok); }
+.wl-bar { display: flex; width: 100%; height: 5px; margin-top: 4px; overflow: hidden; background: var(--line); border-radius: 3px; } .wl-bar i { background: var(--mk); }
+.wline .vex { grid-column: 1 / -1; cursor: auto; } .wline.hide .vex { display: none; }

@@ -79,12 +79,13 @@ export function wordsIn(jp) {
 
 // 수업 순서대로 문장을 받아 두고, 어떤 단어가 그 과까지 몇 문장에 나왔는지 셈
 let order = [];
-export const setLessons = list => { order = list; }; // [{ id, jps: [문장, …] }, …]
+export const setLessons = list => { order = list; }; // [{ id, plus, jps: [문장, …] }, …]
 const cache = new Map();
 const idsOf = l => { if (!cache.has(l.id)) cache.set(l.id, l.jps.map(j => new Set(wordsIn(j).found.map(e => e.id)))); return cache.get(l.id); };
 export function seenCount(id, lid) {
   let n = 0;
-  for (const l of order) { n += idsOf(l).filter(s => s.has(id)).length; if (l.id === lid) break; }
+  const plus = order.find(l => l.id === lid)?.plus; // 심화는 골라서 듣는 수업이라, 다른 레벨의 과에서는 심화에 나온 것을 세지 않음
+  for (const l of order) { if (plus || !l.plus) n += idsOf(l).filter(s => s.has(id)).length; if (l.id === lid) break; }
   return n;
 }
 // 이 과 테스트 문장에서 보여줄 낯선 단어 [[단어, 뜻], …]. own: 그 문제에 적어 둔 단어 (뜻이 그 문장에 더 맞으므로 먼저 씀)

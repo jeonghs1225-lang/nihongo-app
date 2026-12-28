@@ -1243,6 +1243,9 @@ const FOLLOW = `
 
 const MARKS = new Map((MARKED + FOLLOW).split('\n').filter(l => l && !l.startsWith('#')).map(l => [l.replace(/[{}]/g, ''), l]));
 
+// 심화 수업처럼 자기 파일에 굵은 표시를 적어 둔 문장 더하기 (읽기 없이 {…}만 있는 문장)
+export const addMarks = list => list.forEach(l => MARKS.set(l.replace(/[{}]/g, ''), l));
+
 // 예문(漢字[よみ] 표기)에 굵은 글씨를 입힌 HTML. 표시가 없는 문장이면 null
 export function coreHTML(jp, { toSurface, toRubyHTML }) {
   const mark = MARKS.get(toSurface(jp));

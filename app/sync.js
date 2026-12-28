@@ -8,7 +8,7 @@ import { mergeDays, hashOf } from './days.js';
 
 const DB = 'https://learn-nihongo-c5ff4-default-rtdb.asia-southeast1.firebasedatabase.app'; // Realtime Database 주소 (비밀이 아님. 읽고 쓰려면 연동 코드가 있어야 함). 비어 있으면 연동 기능이 꺼짐
 const APP = 'nihongo';              // 같은 코드를 다른 앱에서도 쓸 수 있게 앱마다 따로 저장
-const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests', 'days', 'marks'];
+const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests', 'days', 'marks', 'wmarks'];
 export const CODE_MIN = 12;
 export const SYNC_READY = !!DB;
 
@@ -120,8 +120,10 @@ export function merge(a, b) {
   o.vocab = list(a.vocab, b.vocab, x => x.w, 'v:');
   o.tests = { ...b.tests }; // 과 테스트 점수는 최근 것
   for (const [k, t] of Object.entries(a.tests || {})) if (!(o.tests[k]?.at > t.at)) o.tests[k] = t;
-  o.marks = { ...b.marks }; // 어려운 과 표시는 나중에 누른 쪽
-  for (const [k, m] of Object.entries(a.marks || {})) if (!(o.marks[k]?.[1] > m[1])) o.marks[k] = m;
+  for (const key of ['marks', 'wmarks']) { // 어려운 과 표시와 N5·N4 단어장의 ○△✕는 나중에 누른 쪽
+    o[key] = { ...b[key] };
+    for (const [k, m] of Object.entries(a[key] || {})) if (!(o[key][k]?.[1] > m[1])) o[key][k] = m;
+  }
   o.days = mergeDays(a.days, b.days);
   o.usage = { ...b.usage };
   for (const [k, u] of Object.entries(a.usage || {})) {
