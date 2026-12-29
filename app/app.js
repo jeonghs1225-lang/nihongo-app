@@ -63,9 +63,9 @@ setUsageHook((model, u, tag) => {
 const won = usd => `$${usd.toFixed(usd < 0.1 ? 3 : 2)} (약 ${usd * 1450 < 10 ? (usd * 1450).toFixed(1) : Math.round(usd * 1450).toLocaleString()}원)`;
 
 // ---------- 수업 데이터 정리 ----------
-const COURSES = [...LEVELS, ...TOPICS]; // 문법·구문 수업(레벨 1~9)과 단어 수업(주제별, id 201부터)
+const COURSES = [...LEVELS, ...TOPICS]; // 문법 구문 수업(레벨 1~9)과 단어 수업(주제별, id 201부터)
 // 홈에서는 둘 중 하나만 보여줌. 마지막에 고른 쪽을 기기마다 기억
-const CATS = { gram: { name: '문법·구문', icon: '📘', courses: LEVELS }, word: { name: '단어', icon: '📗', courses: TOPICS } };
+const CATS = { gram: { name: '문법 구문', icon: '📘', courses: LEVELS }, word: { name: '단어', icon: '📗', courses: TOPICS } };
 const homeCat = () => store.ui.homeCat === 'word' ? 'word' : 'gram';
 const levelClosed = id => store.ui['fold' + id] ?? (id >= 4 && id < 100); // 레벨 4부터는 처음에 접어 둠
 const ALL = COURSES.flatMap(L => L.lessons.map(l => Object.assign(l, { level: L.id })));
@@ -559,24 +559,27 @@ function resultHTML(r) {
 }
 
 // ---------- 홈 ----------
+// "이어서 하기": 마지막에 연 과. 그 과를 끝냈으면 그 뒤의 안 끝낸 과
+function resumeOf(cat) {
+  const ls = CATS[cat].courses.flatMap(L => L.lessons), done = l => store.progress[l.id]?.done;
+  const last = Object.keys(store.lastStep).reverse().map(id => ls.findIndex(l => l.id === id)).find(i => i >= 0) ?? -1;
+  const l = ls[last] && !done(ls[last]) ? ls[last] : [...ls.slice(last + 1), ...ls.slice(0, last + 1)].find(l => !done(l));
+  return l && { l, step: store.lastStep[l.id] || 0, label: last < 0 ? '시작하기' : l === ls[last] ? '이어서 하기' : '다음 과' };
+}
 function homeScreen() {
-  const due = dueCards().length, cat = homeCat();
+  const due = dueCards().length, cat = homeCat(), resume = resumeOf(cat);
   render(`
     ${!recognitionSupported ? '<div class="banner">⚠️ 이 브라우저는 음성인식을 지원하지 않아요. 안드로이드 Chrome 또는 iPhone Safari에서 열어주세요.</div>' : ''}
     <div id="syncWarn"></div><div id="backupAsk"></div>
-    <section class="hero">
-      <div class="hero-row">
-        <button class="btn big" id="toReview"><span>🔁 복습${due ? ` <span class="badge">${due}</span>` : ''}</span><small>${todayLine()}</small></button>
-        <button class="btn big accent" id="toCall">📞 전화 회화</button>
-      </div>
-    </section>
-    <button class="btn wide" id="toSaved">⭐ 모은 문장 <span class="badge">${store.saved.length}</span></button>
+    <nav class="home-nav">
+      <button id="toReview"><i>🔁</i>복습${due ? `<span class="badge" aria-label="복습할 카드 ${due}개">${due}</span>` : ''}</button>
+      <button id="toCall"><i>📞</i>전화 회화</button>
+      <button id="toSaved"><i>⭐</i>모은 문장</button>
+      ${cat === 'gram' ? '<button id="toForms"><i>✏️</i>활용 연습</button>' : '<button id="toVocab"><i>📒</i>단어장</button>'}
+    </nav>
     <div class="cat-tabs">${Object.entries(CATS).map(([k, C]) => { const ls = C.courses.flatMap(L => L.lessons);
-      return `<button class="${k === cat ? 'on' : ''}" data-cat="${k}" aria-pressed="${k === cat}">${C.icon} ${C.name} <small>${ls.filter(l => store.progress[l.id]?.done).length}/${ls.length}과</small></button>`; }).join('')}</div>
-    ${cat === 'gram' ? '<button class="btn wide" id="toForms">🔁 활용 연습</button>' : `<div class="hero-row three">
-      <button class="btn" data-vocab=""><b>📒 내 단어장</b><small>${store.vocab.length}개</small></button>
-      ${Object.entries(WORDLISTS).map(([k, L]) => `<button class="btn" data-vocab="/${k}"><b>${L.name} 단어장</b><small>외움 ${L.items.filter(x => wmarkOf(x.w) === 'o').length}/${L.items.length}</small></button>`).join('')}
-    </div>`}
+      return `<button class="${k === cat ? 'on' : ''}" data-cat="${k}" aria-pressed="${k === cat}">${C.icon} ${C.name} 공부 <small>${ls.filter(l => store.progress[l.id]?.done).length}/${ls.length}과</small></button>`; }).join('')}</div>
+    ${resume ? `<button class="resume" id="resume"><span><small>${resume.label}${resume.step ? ` · ${stepName(resume.l, resume.step)}부터` : ''}</small><b>${lessonLabel(resume.l)} <span>${escapeHTML(resume.l.pattern)}</span></b></span><i>▶</i></button>` : ''}
     ${CATS[cat].courses.map(L => {
       const doneN = L.lessons.filter(l => store.progress[l.id]?.done).length;
       const closed = levelClosed(L.id);
@@ -591,7 +594,7 @@ function homeScreen() {
         const t = store.tests[l.id];
         return `<div class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
           <span class="num">${i + 1}</span>
-          <button class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? exHTML(l.ex) : escapeHTML(l.pattern)}${FORM_LINKS[l.id] ? ' <span class="form-tag">🔁 활용 연습</span>' : ''}</b></button>
+          <button class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? exHTML(l.ex) : escapeHTML(l.pattern)}${FORM_LINKS[l.id] ? ' <span class="form-tag">✏️ 활용 연습</span>' : ''}</b></button>
           <span class="side">${nWrong || isDone || pct > 0 ? `<span class="chk">${nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : ''}</span>` : ''}
             <button class="btn test-btn" data-test="${l.id}" aria-label="${i + 1}과 테스트">📝 ${t ? `${t.ok}/${t.n}` : '테스트'}</button></span>
           <span class="sub">${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.ko)}</small>${l.gram ? `<span class="form-tag">레벨 ${l.gram} 문법</span>` : ''}${markTag(l.id)}
@@ -607,7 +610,8 @@ function homeScreen() {
   $('#toCall').onclick = () => go('call');
   $('#toSaved').onclick = () => go('saved');
   $$('[data-cat]').forEach(b => b.onclick = () => { store.ui.homeCat = b.dataset.cat; save(); keepScroll(homeScreen); });
-  $$('[data-vocab]').forEach(b => b.onclick = () => go('vocab' + b.dataset.vocab));
+  if ($('#toVocab')) $('#toVocab').onclick = () => go('vocab' + (WORDLISTS[store.ui.vocabTab] ? '/' + store.ui.vocabTab : '')); // 지난번에 보던 단어장으로
+  if (resume) $('#resume').onclick = () => go(`lesson/${resume.l.id}/${resume.step}`);
   if ($('#toForms')) $('#toForms').onclick = () => go('forms/' + (FORMS.some(f => f.id === store.ui.lastForm) ? store.ui.lastForm : FORMS[0].id));
   $$('.level-head').forEach(b => b.onclick = () => {
     const id = Number(b.dataset.level);
@@ -620,6 +624,7 @@ function homeScreen() {
 
 // ---------- 수업 ----------
 const STEPS = ['예문·분석', '따라 말하기', '바꿔 말하기', '오답 노트'];
+const stepName = (l, i) => i === 0 && l.words ? '단어·예문' : STEPS[i];
 
 function lessonProgressHTML(l) {
   const p = progressOf(l);
@@ -677,9 +682,9 @@ function lessonScreen(id, step) {
   if (!lesson) return go('');
   afterProgress(id); // 다른 화면(복습 등)에서 쌓인 기록으로 완료됐을 수도 있음
   step = Math.min(Math.max(step, 0), STEPS.length - 1);
-  store.lastStep[id] = step; save();
+  delete store.lastStep[id]; store.lastStep[id] = step; save(); // 마지막에 연 과가 맨 뒤에 오게 (홈의 "이어서 하기")
   const nWrong = wrongItems(lesson).length;
-  const stepper = `<div class="stepper wrap">${STEPS.map((s, i) => `<button class="${i === step ? 'on' : ''}" data-step="${i}">${i === 0 && lesson.words ? '단어·예문' : s}${i === 3 && nWrong ? ` (${nWrong})` : ''}</button>`).join('')}<button id="toTest">📝 테스트${store.tests[id] ? ` ${store.tests[id].ok}/${store.tests[id].n}` : ''}</button></div>`;
+  const stepper = `<div class="stepper wrap">${STEPS.map((s, i) => `<button class="${i === step ? 'on' : ''}" data-step="${i}">${stepName(lesson, i)}${i === 3 && nWrong ? ` (${nWrong})` : ''}</button>`).join('')}<button id="toTest">📝 테스트${store.tests[id] ? ` ${store.tests[id].ok}/${store.tests[id].n}` : ''}</button></div>`;
   const nav = `<div class="nav">
       ${step > 0 ? '<button class="btn ghost" id="prev">← 이전</button>' : '<span></span>'}
       ${step < STEPS.length - 1 ? '<button class="btn primary" id="next">다음 →</button>' : '<button class="btn primary" id="toHome">홈으로</button>'}
@@ -704,7 +709,7 @@ function lessonScreen(id, step) {
       ${lesson.examples.map(exampleBlock).join('')}
       <div class="card summary"><h3>📝 이번 과 핵심 정리</h3>
         ${lesson.points.map(([h, t], i) => pointHTML(h, t, POINT_EX[id]?.[i], i)).join('')}
-        ${FORM_LINKS[id] ? `<div class="form-links"><span class="small muted">이 활용을 더 연습하려면</span>${FORM_LINKS[id].map(k => `<button class="btn" data-form="${k}">🔁 ${escapeHTML(FORMS.find(f => f.id === k).title)} 연습하기</button>`).join('')}</div>` : ''}</div>
+        ${FORM_LINKS[id] ? `<div class="form-links"><span class="small muted">이 활용을 더 연습하려면</span>${FORM_LINKS[id].map(k => `<button class="btn" data-form="${k}">✏️ ${escapeHTML(FORMS.find(f => f.id === k).title)} 연습하기</button>`).join('')}</div>` : ''}</div>
       ${pastDialogs.length ? `<details class="card past"><summary><b>📚 지난 과 대화 모음 (${pastDialogs.length}편)</b></summary>
         ${pastDialogs.map(({ e, l }) => dialogBlock(e.lines, { idx: `${lessonNum(l)}과 · `, note: e.note })).join('')}</details>` : ''}
       ${lesson.review ? levelTestBtn(courseOf(lesson)) : ''}`;
@@ -1042,6 +1047,7 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
 // 주소: vocab 내 단어장 / vocab/n5 전체 / vocab/n5/3 3묶음 / vocab/n5/hard △·✕만
 function vocabRoute() {
   const [, k, sub] = location.hash.replace(/^#\/?/, '').split('/'), tab = WORDLISTS[k] ? k : '';
+  if ((store.ui.vocabTab || '') !== tab) { store.ui.vocabTab = tab; save(); }
   return !tab ? vocabScreen() : sub ? wordGroupScreen(tab, sub) : wordListScreen(tab);
 }
 const vocabTabs = on => `<div class="v-tabs">${[['', '내 단어장', store.vocab.length], ...Object.entries(WORDLISTS).map(([k, L]) => [k, L.name, L.items.length])]
@@ -1277,7 +1283,7 @@ function groupQuiz(f) {
   const qs = shuffle(GROUP_VERBS).slice(0, 10);
   let score = 0;
   const missed = [];
-  const head = `<h1>🔁 활용 연습</h1>${lessonBackHTML()}${formTabsHTML(f)}`;
+  const head = `<h1>✏️ 활용 연습</h1>${lessonBackHTML()}${formTabsHTML(f)}`;
   const bindTabs = () => { bindLessonBack(); $$('.form-cats [data-f]').forEach(b => b.onclick = () => go('forms/' + b.dataset.f)); };
   const show = i => {
     if (i >= qs.length) {
@@ -1333,7 +1339,7 @@ function formsScreen(fid) {
   const len = f.items.length, by = [7, 11, 13, 5].find(k => len % k) || 1; // 나누어떨어지면 같은 단어끼리 몰림
   const order = f.items.map((x, i) => i).sort((a, b) => (a * by) % len - (b * by) % len);
   const shown = order.slice(page * FORM_PAGE, page * FORM_PAGE + FORM_PAGE).map(i => f.items[i]);
-  render(`<h1>🔁 활용 연습</h1>${lessonBackHTML()}${formTabsHTML(f)}
+  render(`<h1>✏️ 활용 연습</h1>${lessonBackHTML()}${formTabsHTML(f)}
     <div class="card rules rules-${f.id}"><h3>${f.head || f.title + ' 만들기'} <span class="muted small">${f.sub}</span></h3>
       ${rulesHTML(f.rules)}</div>
     <p class="guide">${f.guide || '회색 줄의 원래 형태를 보고 바꿔서 말해 보세요. 오른쪽 위는 그 단어에 쓰는 규칙이에요. 모르면 "정답 보기", 틀리면 정답을 들려줘요.'}</p>
@@ -1457,10 +1463,6 @@ function sentencesOf(lid) {
 function dayItems(key, wrongOnly = false) {
   return Object.entries(store.days[key] || {}).flatMap(([lid, m]) => Object.entries(m)
     .filter(([, [n, ok]]) => !wrongOnly || ok < n).map(([h]) => sentencesOf(lid).get(h)).filter(Boolean));
-}
-function todayLine() {
-  const t = dayStat(store.days[dayKey()]), n = streakOf(store.days);
-  return `오늘 ${t.total}문장${n > 1 ? ` · ${n}일 연속` : ''}`;
 }
 
 // 복습 첫 화면: 오늘 공부한 양, 복습 카드, 날짜별 기록(달력)

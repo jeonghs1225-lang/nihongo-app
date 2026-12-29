@@ -27,14 +27,12 @@ h1 { font-size: 1.6rem; margin: .2em 0; } h2 { font-size: 1.2rem; margin: 1em 0 
 .btn.danger { color: var(--ng); border-color: var(--ng); }
 .btn.icon { padding: 8px 10px; min-width: 42px; }
 .btn.tiny { padding: 2px 6px; min-width: 0; font-size: .8rem; }
-.btn.big { flex: 1; padding: 18px; font-size: 1.05rem; font-weight: 600; }
 .btn.listening, .btn.round.listening { background: var(--ng) !important; color: #fff !important; border-color: var(--ng) !important; animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 8px rgba(217, 79, 61, .2); } }
 .badge { display: inline-block; min-width: 1.6em; padding: 0 .4em; border-radius: 99px; background: var(--accent); color: #fff; font-size: .85rem; }
 .btn.accent .badge { background: #fff; color: var(--accent); }
 
 .banner { background: #fff4d6; color: #6b4b00; padding: 10px 12px; border-radius: 10px; margin-bottom: 10px; font-size: .9rem; }
-.hero-row { display: flex; gap: 10px; }
 .progress { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; }
 .progress div { height: 100%; background: var(--ok); }
 
@@ -163,8 +161,6 @@ textarea { font: inherit; width: 100%; padding: 10px; border: 1px solid var(--li
 .plus { color: var(--muted); font-weight: 700; }
 .level-head { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; padding: 0; margin-top: 22px; font: inherit; color: inherit; cursor: pointer; text-align: left; }
 .level-head h2 { margin: 0; } .chev { font-size: 1.1rem; color: var(--muted); width: 1em; }
-.hero-row.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 4px; }
-.hero-row.three .btn { padding: 10px 6px; font-size: .9rem; }
 .wchip { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .wstar { border: 0; background: none; font-size: 1rem; color: #c9a227; padding: 0 0 0 4px; cursor: pointer; }
 .chip.kanji.wchip { display: inline-flex; flex-direction: row; width: auto; }
@@ -352,7 +348,6 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .day-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); } .day-box ul { margin: 6px 0; padding-left: 18px; line-height: 1.7; } .ng-txt { color: var(--ng); }
 
 /* 25차: 홈 복습 버튼 하나로, 어려운 과 표시, 시제 표, 단어장 외우기 */
-.btn.big { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; padding: 14px 8px; } .btn.big small { margin-top: 3px; font-size: .8rem; font-weight: 400; color: var(--muted); }
 .mark-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .76rem; font-weight: 700; white-space: nowrap; color: var(--ink); background: var(--mk-bg); border: 1px solid var(--mk-line); letter-spacing: 0; }
 .m1 { --mk-bg: #fff6d6; --mk-line: #e8c95a; } .m2 { --mk-bg: #fde6e6; --mk-line: #e08a8a; }
 .mark-box .row { margin-top: 8px; } .mark-box .btn { flex: 1; } .mark-box .btn.on { background: var(--mk-bg); border-color: var(--mk-line); font-weight: 700; box-shadow: inset 0 0 0 1px var(--mk-line); }
@@ -395,10 +390,14 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .wl-bar { display: flex; width: 100%; height: 5px; margin-top: 4px; overflow: hidden; background: var(--line); border-radius: 3px; } .wl-bar i { background: var(--mk); }
 .wline .vex { grid-column: 1 / -1; cursor: auto; } .wline.hide .vex { display: none; }
 
-/* 29차: 홈에서 문법·구문과 단어 가운데 고르기 */
-.cat-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 18px 0 10px; padding: 4px; background: var(--line); border-radius: 14px; }
-.cat-tabs button { padding: 11px 4px; font: inherit; font-size: 1.05rem; font-weight: 700; color: var(--muted); background: none; border: 0; border-radius: 11px; cursor: pointer; touch-action: manipulation; }
+/* 29·30차: 홈 위쪽 (아이콘 한 줄, 문법 구문·단어 고르기, 이어서 하기) */
+.home-nav { display: grid; grid-template-columns: repeat(4, 1fr); padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.home-nav button { position: relative; padding: 8px 0 9px; font: inherit; font-size: .85rem; font-weight: 600; color: var(--ink); background: none; border: 0; border-radius: 10px; white-space: nowrap; cursor: pointer; touch-action: manipulation; } .home-nav button:active { background: var(--line); }
+.home-nav i { display: block; margin-bottom: 3px; font-size: 1.5rem; font-style: normal; line-height: 1.25; }
+.home-nav .badge { position: absolute; top: 3px; left: calc(50% + 7px); font-size: .75rem; line-height: 1.6; text-align: center; }
+.cat-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 12px 0 10px; padding: 4px; background: var(--line); border-radius: 14px; }
+.cat-tabs button { padding: 11px 4px; font: inherit; font-size: clamp(.9rem, 4.2vw, 1.05rem); font-weight: 700; color: var(--muted); background: none; border: 0; border-radius: 11px; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
 .cat-tabs button.on { color: var(--bg); background: var(--primary); } .cat-tabs small { display: block; font-size: .78rem; font-weight: 400; }
-#toSaved { margin-top: 10px; }
-.hero-row.three .btn { word-break: keep-all; } .hero-row.three .btn > small { display: block; margin-top: 2px; font-size: .76rem; color: var(--muted); }
 .card > .cards-row { margin-top: 10px; }
+.resume { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 9px 14px; font: inherit; text-align: left; color: var(--ink); background: var(--card); border: 1.5px solid var(--primary); border-radius: 12px; cursor: pointer; touch-action: manipulation; }
+.resume > span { min-width: 0; } .resume small { display: block; font-size: .8rem; color: var(--muted); } .resume b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .resume b span { font-weight: 400; } .resume i { flex: none; font-style: normal; }
