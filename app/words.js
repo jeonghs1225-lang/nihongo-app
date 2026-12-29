@@ -84,7 +84,7 @@ const cache = new Map();
 const idsOf = l => { if (!cache.has(l.id)) cache.set(l.id, l.jps.map(j => new Set(wordsIn(j).found.map(e => e.id)))); return cache.get(l.id); };
 export function seenCount(id, lid) {
   let n = 0;
-  const plus = order.find(l => l.id === lid)?.plus; // 심화는 골라서 듣는 수업이라, 다른 레벨의 과에서는 심화에 나온 것을 세지 않음
+  const plus = order.find(l => l.id === lid)?.plus; // 단어 수업은 골라서 듣는 수업이라, 레벨의 과에서는 단어 수업에 나온 것을 세지 않음
   for (const l of order) { if (plus || !l.plus) n += idsOf(l).filter(s => s.has(id)).length; if (l.id === lid) break; }
   return n;
 }

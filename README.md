@@ -5,11 +5,11 @@
 빌드 없는 순수 HTML/JS 웹앱. 휴대폰 홈 화면에 앱처럼 설치할 수 있습니다.
 
 ## 파일
-- `CURRICULUM.md` – 레벨 1~9와 심화 1~3의 구조, 수업 목록, 발음 평가 전략
+- `CURRICULUM.md` – 레벨 1~9와 단어 수업의 구조, 수업 목록, 발음 평가 전략
 - `app/levels.js` – 레벨 구성 (어느 수업이 몇 레벨 몇 과인지)
 - `app/lessons-l1.js` – 정중체 수업 데이터 (`漢字[よみ]` 표기 → 후리가나 자동)
 - `app/lessons-l2.js` ~ `app/lessons-l7.js` – て형, 반말, N5 완성, N4 수업 데이터 (파일 이름은 처음 만들 때의 레벨, 지금 레벨은 levels.js)
-- `app/lessons-plus.js` – 심화 1~3 수업 (레벨 1~3 문법 + N4~N3 단어). 테스트와 핵심 정리 예문도 함께 있음
+- `app/lessons-plus.js` – 주제별 단어 수업 (레벨 1~3 문법 + N4~N3 단어). 테스트와 핵심 정리 예문도 함께 있음
 - `app/wordlists.js` – N5·N4 단어장 (단어, 뜻, 예문)
 - `app/core.js` – 예문에서 굵게 보여줄 핵심 구문 위치
 - `app/points-ex.js` – 핵심 정리 항목마다 붙는 짧은 예문

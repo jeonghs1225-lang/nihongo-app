@@ -380,7 +380,7 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .ko-tap { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 6px 0; font: inherit; cursor: pointer; }
 .bubble .ko-tap:not(.on) { opacity: .75; font-size: .82rem; }
 
-/* 28차: 심화 수업의 새 단어, N5·N4 단어장 */
+/* 28차: 단어 수업의 새 단어, N5·N4 단어장 */
 .new-words { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0 18px; margin-top: 4px; }
 .new-word { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--soft-line); cursor: pointer; }
 .new-word b { font-size: 1.15rem; line-height: 1.7; } .new-word b small { margin-left: 2px; font-size: .78rem; font-weight: 400; color: var(--muted); } .new-word span { font-size: .95rem; word-break: keep-all; } .new-word .wstar { padding: 6px; }
@@ -394,3 +394,11 @@ details.past { padding: 12px 14px; } details.past .card.dialog { margin-top: 10p
 .wl-tile b { font-size: 1.1rem; } .wl-tile small { font-size: .72rem; color: var(--muted); } .wl-tile.full { border-color: var(--ok); }
 .wl-bar { display: flex; width: 100%; height: 5px; margin-top: 4px; overflow: hidden; background: var(--line); border-radius: 3px; } .wl-bar i { background: var(--mk); }
 .wline .vex { grid-column: 1 / -1; cursor: auto; } .wline.hide .vex { display: none; }
+
+/* 29차: 홈에서 문법·구문과 단어 가운데 고르기 */
+.cat-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 18px 0 10px; padding: 4px; background: var(--line); border-radius: 14px; }
+.cat-tabs button { padding: 11px 4px; font: inherit; font-size: 1.05rem; font-weight: 700; color: var(--muted); background: none; border: 0; border-radius: 11px; cursor: pointer; touch-action: manipulation; }
+.cat-tabs button.on { color: var(--bg); background: var(--primary); } .cat-tabs small { display: block; font-size: .78rem; font-weight: 400; }
+#toSaved { margin-top: 10px; }
+.hero-row.three .btn { word-break: keep-all; } .hero-row.three .btn > small { display: block; margin-top: 2px; font-size: .76rem; color: var(--muted); }
+.card > .cards-row { margin-top: 10px; }

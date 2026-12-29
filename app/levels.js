@@ -8,7 +8,7 @@ import { LEVEL4 } from './lessons-l4.js';
 import { LEVEL5 } from './lessons-l5.js';
 import { LEVEL6 } from './lessons-l6.js';
 import { LEVEL7 } from './lessons-l7.js';
-import { PLUS_LESSONS } from './lessons-plus.js';
+import { PLUS_LESSONS, PLUS_TOPICS } from './lessons-plus.js';
 
 const ids = (p, a, b, skip = []) => Array.from({ length: b - a + 1 }, (_, i) => `${p}-${String(a + i).padStart(2, '0')}`).filter(id => !skip.includes(id));
 
@@ -42,10 +42,6 @@ export const LEVELS = PLAN.map((p, i) => ({
 const used = new Set(PLAN.flatMap(p => p.ids));
 for (const id of BY.keys()) if (!used.has(id)) console.error('levels.js: 레벨에 안 들어간 수업', id);
 
-// 심화: 레벨 1~3의 문법만 써서 새 단어(N4~N3)를 배우는 수업 (lessons-plus.js). 홈에서 레벨 3 바로 아래에 나옴.
-// 골라서 듣는 수업이라 다른 레벨의 순서나 "낯선 단어" 계산에는 넣지 않음
-export const PLUS = [1, 2, 3].map(g => ({
-  id: 100 + g, name: `심화 ${g}`, title: `심화 ${g} · 사람·감정`, plus: true,
-  desc: `레벨 ${g}${g > 1 ? '까지' : ''}의 문법만 써서 N4~N3 단어를 과마다 10개씩 배워요.`,
-  lessons: PLUS_LESSONS.filter(l => l.gram === g),
-}));
+// 단어 수업 (lessons-plus.js): 레벨 1~3의 문법만 써서 새 단어(N4~N3)를 배움. 홈의 "단어" 쪽에 주제별로 나옴.
+// 골라서 듣는 수업이라 레벨의 순서나 "낯선 단어" 계산에는 넣지 않음
+export const TOPICS = PLUS_TOPICS.map(t => ({ ...t, title: t.name, lessons: PLUS_LESSONS.filter(l => l.topic === t.id) }));

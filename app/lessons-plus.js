@@ -1,9 +1,10 @@
-// 심화 수업: 레벨 1~3에서 배운 문법 그대로, 새 단어(N4~N3)를 과마다 10개씩.
-// 심화 1은 레벨 1 문법만, 심화 2는 레벨 2까지, 심화 3은 레벨 3까지 씀. 문장은 모두 정중체.
-// id는 P(심화 번호)-(과 번호). 학습 기록의 열쇠라서 한번 정한 id는 바꾸지 않음.
+// 단어 수업: 레벨 1~3에서 배운 문법 그대로, 새 단어(N4~N3)를 과마다 10개씩. 홈의 "단어" 쪽에 주제별로 나옴.
+// id는 P(문법 레벨)-(번호). P1은 레벨 1 문법만, P2는 레벨 2까지, P3는 레벨 3까지 씀. 문장은 모두 정중체.
+// 학습 기록의 열쇠라서 한번 정한 id는 바꾸지 않음 (새 주제는 P1-05, P2-05처럼 이어서). 주제 번호(T 줄)도 같음.
 //
 // 한 과를 줄마다 이렇게 적음 (칸은 띄어쓰기를 둔 | 로 나눔, 한자는 漢字[よみ], 굵게 보일 곳은 {})
-//   # id | 주제 | 제목 예문 (붙여 쓴 |는 줄을 바꿔도 되는 자리) | 한 줄 설명 | 제목 풀이 (조각=뜻, …)
+//   T 주제 번호 | 주제 이름 | 설명        그 아래에 이 주제의 과를 홈에 보일 순서대로 적음 (새 주제는 202부터)
+//   # id | 과 이름 | 제목 예문 (붙여 쓴 |는 줄을 바꿔도 되는 자리) | 한 줄 설명 | 제목 풀이 (조각=뜻, …)
 //   w 새 단어 (な형용사는 뒤에 +な) | 뜻 | 레벨
 //   e 예문 | 뜻 | 설명          대화는 A 줄과 B 줄로 적고 설명은 B 줄 끝에
 //   p 핵심 정리 제목 | 설명 | 예문 | 뜻
@@ -11,6 +12,8 @@
 //   d 바꿔 말하기 | 뜻 | 단어=뜻, …     (이 과의 새 단어는 저절로 붙으니 그 밖의 낯선 단어만 적음)
 //   1 · 2 테스트 1세트 · 2세트 문제 | 뜻 | 단어=뜻, …     대화는 1A 줄과 1B 줄로
 const SRC = `
+T 201 | 사람·감정 | N4~N3 단어를 과마다 10개씩 배워요. 문법은 레벨 1~3에서 배운 것만 써요.
+
 # P1-01 | 가족 | {夫[おっと]}は|会社員[かいしゃいん]です | 우리 가족 소개하기 | 夫[おっと]=(나의) 남편, は=은/는, 会社員[かいしゃいん]=회사원, です=이에요
 w 夫[おっと] | (나의) 남편 | N4
 w 妻[つま] | (나의) 아내 | N4
@@ -703,9 +706,10 @@ d 私[わたし]の話[はなし]を彼[かれ]に伝[つた]えないでくだ�
 `;
 
 // ---------- 읽어 들이기 ----------
+// PLUS_TOPICS: 주제 [{ id, name, desc }]
 // PLUS_LESSONS: 다른 수업과 같은 모양 + words(새 단어 [[단어, 뜻, 레벨, な], …]), gram(쓴 문법의 레벨)
 // PLUS_TESTS · PLUS_POINT_EX · PLUS_MARKS: tests.js · points-ex.js · core.js에 더할 내용 (app.js에서 합침)
-export const PLUS_LESSONS = [], PLUS_TESTS = {}, PLUS_POINT_EX = {}, PLUS_MARKS = [];
+export const PLUS_TOPICS = [], PLUS_LESSONS = [], PLUS_TESTS = {}, PLUS_POINT_EX = {}, PLUS_MARKS = [];
 const pairs = s => (s ? s.split(', ').map(x => x.split('=')) : []);
 const bare = s => s.replace(/[{}]/g, '');
 const plain = s => s.replace(/\[[^\]]*\]/g, '');
@@ -713,13 +717,14 @@ const mark = s => PLUS_MARKS.push(plain(s)); // core.js와 같은 모양 (읽기
 const read = s => s.replace(/[一-鿿々]+\[([^\]]*)\]/g, '$1');
 // 그 문장에 들어 있는 이 과의 새 단어 (활용하는 말은 마지막 글자를 떼고 찾음)
 const own = (l, jp) => l.words.filter(([w]) => jp.includes(w.replace(/[うくぐすつぬぶむるい]$/, ''))).map(([w, m]) => [w, m]);
-let l = null, talk = null;
+let topic = null, l = null, talk = null;
 for (const line of SRC.split('\n')) {
   if (!line.trim()) continue;
   const [, tag, rest] = line.match(/^(\S+) (.*)$/), c = rest.split(' | ');
-  if (tag === '#') {
+  if (tag === 'T') PLUS_TOPICS.push(topic = { id: Number(c[0]), name: c[1], desc: c[2] });
+  else if (tag === '#') {
     const [id, pattern, ex, ko, parts] = c;
-    PLUS_LESSONS.push(l = { id, pattern, ex, ko, title: '사람·감정', plus: true, gram: Number(id[1]), parts: pairs(parts), words: [], kanji: [], examples: [], points: [], follow: [], drills: [] });
+    PLUS_LESSONS.push(l = { id, pattern, ex, ko, title: topic.name, topic: topic.id, plus: true, gram: Number(id[1]), parts: pairs(parts), words: [], kanji: [], examples: [], points: [], follow: [], drills: [] });
     PLUS_TESTS[id] = [[], []]; PLUS_POINT_EX[id] = [];
   } else if (tag === 'w') {
     const [w, na = ''] = c[0].split('+');
