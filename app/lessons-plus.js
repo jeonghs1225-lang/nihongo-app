@@ -717,6 +717,7 @@ const mark = s => PLUS_MARKS.push(plain(s)); // core.js와 같은 모양 (읽기
 const read = s => s.replace(/[一-鿿々]+\[([^\]]*)\]/g, '$1');
 // 그 문장에 들어 있는 이 과의 새 단어 (활용하는 말은 마지막 글자를 떼고 찾음)
 const own = (l, jp) => l.words.filter(([w]) => jp.includes(w.replace(/[うくぐすつぬぶむるい]$/, ''))).map(([w, m]) => [w, m]);
+const notes = []; // 예문 [과 id, {굵은 표시}가 있는 문장, 뜻, 설명]
 let topic = null, l = null, talk = null;
 for (const line of SRC.split('\n')) {
   if (!line.trim()) continue;
@@ -729,9 +730,9 @@ for (const line of SRC.split('\n')) {
   } else if (tag === 'w') {
     const [w, na = ''] = c[0].split('+');
     l.words.push([w, c[1], c[2], na]); l.kanji.push([plain(w), read(w), c[1]]);
-  } else if (tag === 'e') { mark(c[0]); l.examples.push({ jp: bare(c[0]), ko: c[1], note: c[2] }); }
-  else if (tag === 'A') { mark(c[0]); l.examples.push(talk = { lines: [['A', bare(c[0]), c[1]]] }); }
-  else if (tag === 'B') { mark(c[0]); talk.lines.push(['B', bare(c[0]), c[1]]); talk.note = c[2]; }
+  } else if (tag === 'e') { mark(c[0]); notes.push([l.id, c[0], c[1], c[2]]); l.examples.push({ jp: bare(c[0]), ko: c[1], note: c[2] }); }
+  else if (tag === 'A') { mark(c[0]); notes.push([l.id, c[0], c[1], '']); l.examples.push(talk = { lines: [['A', bare(c[0]), c[1]]] }); }
+  else if (tag === 'B') { mark(c[0]); notes.push([l.id, c[0], c[1], c[2]]); talk.lines.push(['B', bare(c[0]), c[1]]); talk.note = c[2]; }
   else if (tag === 'p') { l.points.push([c[0], c[1]]); PLUS_POINT_EX[l.id].push([c[2], c[3]]); }
   else if (tag === 'f') { const jp = bare(c[0]); mark(c[0]); l.follow.push({ jp, ko: c[1], w: [...own(l, jp), ...pairs(c[2])] }); }
   else if (tag === 'd') l.drills.push({ jp: c[0], ko: c[1], w: [...own(l, c[0]), ...pairs(c[2])] });
@@ -741,4 +742,17 @@ for (const line of SRC.split('\n')) {
     else if (sp === 'A') set.push(talk = { lines: [['A', c[0], c[1]]], w: pairs(c[2]) });
     else { talk.lines.push(['B', c[0], c[1]]); talk.w.push(...pairs(c[2])); }
   }
+}
+// 단어 카드 l.cards: [{ w 단어, m 뜻, lv 레벨, na, jp·ko·note 예문과 설명, fill 빈칸 문장 { jp, ko, w }, gap 가릴 부분 }]
+// 빈칸 문장은 바꿔 말하기(d)에서 단어마다 하나씩. 후보가 적은 단어부터 골라야 겹치지 않음
+const stem = w => w.replace(/[うくぐすつぬぶむるい]$/, '');
+for (const l of PLUS_LESSONS) {
+  const pool = l.words.map(([w]) => [w, l.drills.filter(d => d.jp.includes(stem(w)))]).sort((a, b) => a[1].length - b[1].length), used = new Map();
+  for (const [w, ds] of pool) used.set(w, ds.find(d => ![...used.values()].includes(d)));
+  l.cards = l.words.map(([w, m, lv, na]) => {
+    const s = stem(w), mine = notes.filter(([id, jp]) => id === l.id && bare(jp).includes(s));
+    const [, jp, ko, note] = mine.find(([, jp]) => (jp.match(/\{[^}]*\}/g) || []).some(x => x.includes(s))) || mine[0], fill = used.get(w);
+    if (!fill) console.error('lessons-plus.js: 빈칸 문장이 없는 단어', l.id, w);
+    return { w, m, lv, na, jp: bare(jp), ko, note, fill, gap: fill?.jp.includes(w) ? w : s };
+  });
 }
