@@ -610,10 +610,10 @@ function homeScreen() {
         const t = store.tests[l.id];
         return `<div class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
           <span class="num">${i + 1}</span>
-          <button class="txt"><b class="${l.ex ? 'ex' : ''}">${l.ex ? exHTML(l.ex) : escapeHTML(l.pattern)}${FORM_LINKS[l.id] ? ' <span class="form-tag">✏️ 활용 연습</span>' : ''}</b></button>
+          <button class="txt"><b class="${l.words ? 'w-topic' : l.ex ? 'ex' : ''}">${l.ex && !l.words ? exHTML(l.ex) : escapeHTML(l.pattern)}${l.gram ? ` <span class="form-tag">레벨 ${l.gram} 문법</span>` : ''}${FORM_LINKS[l.id] ? ' <span class="form-tag">✏️ 활용 연습</span>' : ''}</b></button>
           <span class="side">${nWrong || isDone || pct > 0 ? `<span class="chk">${nWrong ? `<span class="wrong-badge">${l.words ? '△✕' : '오답'} ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : ''}</span>` : ''}
             <button class="btn test-btn" data-test="${l.id}" aria-label="${i + 1}과 테스트">📝 ${t ? `${t.ok}/${t.n}` : '테스트'}</button></span>
-          <span class="sub">${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.ko)}</small>${l.gram ? `<span class="form-tag">레벨 ${l.gram} 문법</span>` : ''}${markTag(l.id)}
+          <span class="sub">${l.words ? `<span class="w-list">${l.words.map(([w]) => `<span>${toRubyHTML(w)}</span>`).join('')}</span>` : `${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.ko)}</small>`}${markTag(l.id)}
             ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
         </div>`;
       }).join('')}

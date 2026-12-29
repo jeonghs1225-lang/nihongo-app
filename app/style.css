@@ -414,3 +414,5 @@ details.summary > summary { cursor: pointer; padding: 2px 0; }
 .gap { margin: 0 3px; border-bottom: 2.5px solid var(--accent); color: var(--accent); font-weight: 700; } .gapped .gap { display: inline-block; min-width: 3.2em; } .gapped .gap > span { visibility: hidden; }
 #wbox + .btn.wide { margin-top: 26px; }
 .gap-card .play, .gap-card .slow, .gap-card .ask { display: none; }
+/* 32차: 홈의 단어 수업 목록 (주제 이름 + 단어들) */
+.lesson-item .txt b.w-topic { font-size: 1.2rem; } .w-list { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: .98rem; line-height: 1.9; color: var(--muted); }
