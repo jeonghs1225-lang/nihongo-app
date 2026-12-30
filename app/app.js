@@ -820,7 +820,7 @@ function wordListStep(l) {
   const box = $('#wbox'), fresh = l.cards.every(x => !wmarkOf(x.w)), hide = listHidden[l.id] ?? !fresh, count = () => markCount(l.cards.map(x => wmarkOf(x.w)));
   box.innerHTML = `<div class="row"><button class="btn ${hide ? 'primary' : ''}" id="wHide">🙈 뜻 가리고 외우기</button><button class="btn ${hide ? '' : 'primary'}" id="wShow">뜻 보기</button></div>
     <div class="v-count" id="vCount">${count()}</div>
-    <p class="guide">${hide ? '뜻을 떠올린 뒤 줄을 누르면 뜻과 예문이 보여요. 외웠으면 ○, 애매하면 △, 모르면 ✕를 누르세요.' : '새 단어 10개를 먼저 훑어보세요. 단어를 누르면 발음이 나와요. 다 봤으면 "뜻 가리고 외우기"를 누르세요.'}</p>
+    <p class="guide">${hide ? HIDE_GUIDE : '새 단어 10개를 먼저 훑어보세요. 단어를 누르면 발음이 나와요. 다 봤으면 "뜻 가리고 외우기"를 누르세요.'}</p>
     ${l.cards.map((x, i) => wordRowHTML(x, i, hide)).join('')}
     <details class="card summary"><summary><b>📝 함께 알아 두기</b></summary>${l.points.map(([h, t], i) => pointHTML(h, t, POINT_EX[l.id]?.[i], i)).join('')}</details>`;
   const set = v => { listHidden[l.id] = v; keepScroll(() => wordListStep(l)); };
@@ -835,21 +835,27 @@ let deck = null; // 하던 카드. 다른 화면에 다녀와도 이어서
 const newDeck = (key, dir, cards) => (deck = { key, dir, queue: shuffle(cards), total: cards.length, first: {} });
 const wordFace = x => { const s = x.r ? x.w : toSurface(x.w), r = x.r || toReading(x.w); return `<b class="f-word">${escapeHTML(s)}${x.na ? `<small>(${x.na})</small>` : ''}</b>${r !== s ? `<span class="f-read">${escapeHTML(r)}</span>` : ''}`; };
 // head(d, x) 카드 위쪽 줄, when(x, 표시, 처음 누르는지) 버튼의 작은 글씨 ("오늘의 단어")
+// hint: 일본어 → 뜻에서 발음도 가리고, 한 번 누르면 예문, 한 번 더 누르면 발음과 뜻
 function runDeck(box, d, opts) {
   const { onMark, onDone, head, when } = opts;
-  const x = d.queue[0], a = d.dir === 'a';
+  const x = d.queue[0], a = d.dir === 'a', hint = opts.hint && a;
   if (!x) return onDone(d);
-  const known = d.total - d.queue.length, mean = `<b class="f-mean">${escapeHTML(x.m)}</b>`;
+  const both = hint && /[一-鿿]/.test(toSurface(x.w)), known = d.total - d.queue.length, mean = `<b class="f-mean">${escapeHTML(x.m)}</b>`;
   box.innerHTML = `<div class="deck-top">${head ? head(d, x) : `<span>남은 단어 <b>${d.queue.length}</b></span><span>외운 단어 <b>${known}</b></span>`}</div>
     <div class="progress"><div style="width:${known / d.total * 100}%"></div></div>
-    <div class="card flash"><button class="btn icon tiny f-say" aria-label="발음 듣기" ${a ? '' : 'hidden'}>🔊</button>
-      <div>${a ? wordFace(x) : mean}</div><p class="muted small f-tip">${a ? '뜻을 떠올려 보세요' : '일본어를 소리 내어 말해 보세요'}</p>
+    <div class="card flash ${hint ? 'hint' : ''}"><button class="btn icon tiny f-say" aria-label="발음 듣기" ${a && !hint ? '' : 'hidden'}>🔊</button>
+      <div>${a ? wordFace(x) : mean}</div><p class="muted small f-tip">${a ? `${both ? '발음과 뜻' : '뜻'}을 떠올려 보세요` : '일본어를 소리 내어 말해 보세요'}</p>
       <div class="f-back" hidden>${a ? mean : wordFace(x)}</div>
-      <div class="vex" hidden><button class="btn icon tiny vexplay" aria-label="예문 듣기">🔊</button><span class="jp">${toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div></div></div>
-    <div class="deck-btns"><button class="btn primary" id="flip">${a ? '뜻 보기' : '일본어 보기'}</button></div>`;
+      <div class="vex" hidden><button class="btn icon tiny vexplay" aria-label="예문 듣기">🔊</button><span class="jp">${hint ? exHideHTML(x.jp, x) : toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div></div></div>
+    <div class="deck-btns"><button class="btn primary" id="flip">${hint && x.jp ? '예문 보기' : both ? '발음과 뜻 보기' : a ? '뜻 보기' : '일본어 보기'}</button></div>`;
   const sayWord = () => say(vocabSay(x));
   const open = () => {
     if ($('.f-back', box).hidden === false) return;
+    if (hint && x.jp && $('.vex', box).hidden) {
+      $('.vex', box).hidden = false; $('#flip').textContent = both ? '발음과 뜻 보기' : '뜻 보기';
+      $('.f-tip', box).textContent = '예문을 보고 짐작해 보세요 (짐작했으면 △)'; return;
+    }
+    $('.flash', box).classList.remove('hint');
     $('.f-back', box).hidden = $('.f-say', box).hidden = false; $('.vex', box).hidden = !x.jp; $('.f-tip', box).hidden = true;
     $('.deck-btns', box).innerHTML = ['x', 't', 'o'].map(k => `<button class="btn mk-${k}" data-mk="${k}"><b>${VMARKS[k][0]}</b> ${VMARKS[k][1]}${when ? `<small>${when(x, k, !(x.w in d.first))}</small>` : ''}</button>`).join('');
     $$('.deck-btns [data-mk]', box).forEach(b => b.onclick = () => {
@@ -1210,7 +1216,22 @@ const VSORTS = {
   lesson: { name: '과별', asc: '앞 과부터', desc: '뒤 과부터', first: 'asc' },
   mark: { name: '△ · ✕만', asc: '△부터', desc: '✕부터', first: 'desc' },
 };
-const vocabWordHTML = x => { const surf = toSurface(x.w), read = x.r || (surf !== x.w ? toReading(x.w) : ''); return `${escapeHTML(x.r ? x.w : surf)}${read ? ` <small class="muted">${escapeHTML(read)}</small>` : ''}`; };
+// 예문에서 그 단어의 한자만 발음을 가릴 수 있게 표시 (.r-hide). 四人의 人처럼 붙여 쓴 말은 그 덩어리를 가림
+function exHideHTML(jp, x) {
+  const html = toRubyHTML(jp), re = /<ruby>([^<]*)<rt>([^<]*)<\/rt>/g, ks = toSurface(x.w).match(/[一-鿿々]+/g) || [], read = readsOf(x.w, x.r)[0].replace('〜', '');
+  const all = [...html.matchAll(re)], near = all.filter(([, k]) => ks.some(q => k.includes(q) || q.includes(k)));
+  const pick = [all.filter(([, k]) => ks.includes(k)), near.filter(([, , r]) => r.includes(read)), near].find(m => m.length) || [];
+  return html.replace(re, (m, k, r) => pick.some(p => p[1] === k && p[2] === r) ? `<ruby class="r-hide">${k}<rt>${r}</rt>` : m);
+}
+// 뜻 가리고 외우기: 한자만 → 누르면 예문(.hint) → 한 번 더 누르면 발음과 뜻 → 다시 가림
+function stepRow(card) {
+  const c = card.classList;
+  if (!c.contains('hide')) c.add('hide');
+  else if (!c.contains('hint') && $('.vex', card)) c.add('hint');
+  else c.remove('hide', 'hint');
+}
+const HIDE_GUIDE = '한자만 보고 발음과 뜻을 떠올려 보세요. 줄을 누르면 예문이, 한 번 더 누르면 발음과 뜻이 보여요. 둘 다 떠올렸으면 ○, 예문을 보고 짐작했으면 △, 모르면 ✕를 누르세요.';
+const vocabWordHTML = x => { const surf = toSurface(x.w), read = x.r || (surf !== x.w ? toReading(x.w) : ''); return `${escapeHTML(x.r ? x.w : surf)}${read ? ` <small class="muted w-read">${escapeHTML(read)}</small>` : ''}`; };
 const vocabSay = x => (x.r ? x.r.split('/')[0] : toReading(x.w));
 function vocabScreen() {
   const list = store.vocab.map(x => ({ ...x, k: wkey(x) })), mkOf = x => wmarkOf(x.k);
@@ -1225,7 +1246,7 @@ function vocabScreen() {
   const by = { at: x => x.at || 0, lesson: idx, mark: x => mkOf(x) === 'x' ? 1 : 0 }[key];
   const view = list.filter(x => key !== 'mark' || /[tx]/.test(mkOf(x))).sort((a, b) => sign * (by(a) - by(b)) || (b.at || 0) - (a.at || 0));
   const count = () => markCount(list.map(mkOf));
-  const exHTMLs = x => vocabExamples(x).map((e, j) => { const l = lessonOf(e.lid); return `<div class="vex"><button class="btn icon tiny vexplay" data-j="${j}">🔊</button><span class="jp">${toRubyHTML(e.jp)}</span>${l ? `<span class="src">${lessonLabel(l)}</span>` : ''}<div class="ko small">${escapeHTML(e.ko)}</div></div>`; }).join('');
+  const exHTMLs = (x, hide) => vocabExamples(x).map((e, j) => { const l = lessonOf(e.lid); return `<div class="vex"><button class="btn icon tiny vexplay" data-j="${j}">🔊</button><span class="jp">${hide && !j ? exHideHTML(e.jp, x) : toRubyHTML(e.jp)}</span>${l ? `<span class="src">${lessonLabel(l)}</span>` : ''}<div class="ko small">${escapeHTML(e.ko)}</div></div>`; });
   // 과별로 볼 때는 과가 바뀌는 곳에 과 이름
   const from = (x, i) => { if (key !== 'lesson' || (i && view[i - 1].lid === x.lid)) return ''; const l = lessonOf(x.lid); return `<div class="v-from"><b>${l ? lessonLabel(l) : '기타'}</b> ${l ? escapeHTML(l.pattern) : ''}</div>`; };
   render(`<h1>📒 단어장</h1>${vocabTabs('mine')}
@@ -1234,17 +1255,17 @@ function vocabScreen() {
     <div class="sortbar"><span class="small muted">정렬</span>${Object.entries(VSORTS).map(([k, s]) => `<button class="chip ${k === key ? 'on' : ''}" data-sort="${k}">${s.name}</button>`).join('')}</div>
     <div class="sortbar"><span class="small muted">순서</span>${['asc', 'desc'].map(d => `<button class="chip ${d === dir ? 'on' : ''}" data-dir="${d}">${d === 'asc' ? '↑ 오름차순' : '↓ 내림차순'} <small>${VSORTS[key][d]}</small></button>`).join('')}</div>
     <div class="v-count" id="vCount">${count()}</div>
-    <p class="guide">${vocabHide ? '줄을 누르면 뜻이 보여요. 외웠으면 ○, 애매하면 △, 모르면 ✕를 누르세요. 같은 것을 다시 누르면 지워져요. 표시한 단어는 "오늘의 단어"에서 다시 나와요.' : '단어를 누르면 발음, 예문 🔊로 예문을 들어요.'}</p>
+    <p class="guide">${vocabHide ? HIDE_GUIDE + ' 같은 것을 다시 누르면 지워져요. 표시한 단어는 "오늘의 단어"에서 다시 나와요.' : '단어를 누르면 발음, 예문 🔊로 예문을 들어요.'}</p>
     ${view.length ? '' : '<div class="card center muted">△나 ✕로 표시한 단어가 없어요.</div>'}
     ${view.map((x, i) => vocabHide ? `${from(x, i)}<div class="card vocab vline hide mk-${mkOf(x) || 'n'}" data-i="${i}">
         <div class="vq"><button class="vword">${vocabWordHTML(x)}</button><span class="vmean">${escapeHTML(x.m)}</span></div>
         ${omxHTML(mkOf(x))}
-        <details><summary class="small muted">예문</summary>${exHTMLs(x)}</details></div>`
+        ${(([one = '', ...more]) => one + (more.length ? `<details><summary class="small muted">예문 더 보기 (${more.length})</summary>${more.join('')}</details>` : ''))(exHTMLs(x, true))}</div>`
       : `${from(x, i)}<div class="card vocab" data-i="${i}">
         <div class="vrow"><button class="vword">${vocabWordHTML(x)}</button>
           <span class="vmean">${escapeHTML(x.m)}</span>${mkOf(x) ? `<span class="mk-${mkOf(x)}" title="${VMARKS[mkOf(x)][1]}"><b>${VMARKS[mkOf(x)][0]}</b></span>` : ''}
           <button class="btn icon vdel on" title="단어장에서 빼기">★</button></div>
-        ${exHTMLs(x)}</div>`).join('')}`);
+        ${exHTMLs(x).join('')}</div>`).join('')}`);
   bindVocabTabs();
   $('#vQuiz').onclick = () => go('vquiz');
   $('#vHide').onclick = () => { vocabHide = true; keepScroll(vocabScreen); };
@@ -1254,8 +1275,9 @@ function vocabScreen() {
   $$('.vocab').forEach(card => {
     const x = view[card.dataset.i];
     const exs = vocabExamples(x);
-    if (vocabHide) card.onclick = () => card.classList.toggle('hide');
-    $('.vword', card).onclick = e => { e.stopPropagation(); say(vocabSay(x)); };
+    const hidden = () => card.classList.contains('hide');
+    if (vocabHide) { card.onclick = () => stepRow(card); if ($('.vex', card)) $('.vex', card).onclick = e => { if (!hidden()) e.stopPropagation(); }; }
+    $('.vword', card).onclick = e => { if (hidden()) return; e.stopPropagation(); say(vocabSay(x)); };
     $$('.vexplay', card).forEach(p => p.onclick = e => { e.stopPropagation(); say(exs[p.dataset.j].jp); });
     if ($('details', card)) $('details', card).onclick = e => e.stopPropagation();
     // 표시해도 목록 순서는 그대로 둠 (다음에 열거나 정렬을 누르면 바뀜)
@@ -1347,6 +1369,7 @@ function drawToday() {
   render(`<div class="td-head"><b>${learn ? '새 단어 외우기' : '복습'}</b><span class="sortbar">${[['a', '일본어 → 뜻'], ['b', '뜻 → 일본어']].map(([k, t]) => `<button class="chip ${k === d.dir ? 'on' : ''}" data-dir="${k}">${t}</button>`).join('')}</span></div><div id="wbox"></div>`);
   $$('[data-dir]').forEach(b => b.onclick = () => { store.ui.wordDir = d.dir = b.dataset.dir; save(); drawToday(); }); // 남은 카드부터 바뀐 방향으로
   runDeck($('#wbox'), d, {
+    hint: !learn, // 방금 고른 새 단어는 발음을 보면서 외움
     head: (d, x) => `<span>${learn ? '새 단어' : '복습'} <b>${d.total - d.queue.length + 1}</b> / ${d.total}</span><span>${escapeHTML(x.from)}</span>`,
     when: (x, mk, first) => mk !== 'o' && (learn || !first) ? '조금 뒤 다시' : whenText(first ? nextMark(baseOf(x.k), mk) : store.wmarks[x.k]),
     onMark: (x, mk, first) => { if (first) setMark(x.k, mk); logDay(store.days, 'W-list', x.k, mk === 'o' ? 'ok' : 'ng'); save(); },
@@ -1421,15 +1444,16 @@ function wordListScreen(k) {
 const wordRowHTML = (x, i, hide) => `<div class="card vocab vline wline ${hide ? 'hide' : ''} mk-${wmarkOf(x.k || x.w) || 'n'}" data-i="${i}">
     <div class="vq"><button class="vword">${vocabWordHTML(x)}${x.lv ? ` <small class="lv lv-${x.lv.toLowerCase()}">${x.lv}</small>` : ''}</button><span class="vmean">${escapeHTML(x.m)}</span></div>
     ${omxHTML(wmarkOf(x.k || x.w))}
-    <div class="vex"><button class="btn icon tiny vexplay" aria-label="예문 듣기">🔊</button><span class="jp">${toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div>
+    <div class="vex"><button class="btn icon tiny vexplay" aria-label="예문 듣기">🔊</button><span class="jp">${hide ? exHideHTML(x.jp, x) : toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div>
       ${x.note ? `<div class="w-note">📌 ${rubyInHTML(x.note)}</div>` : ''}${x.lv ? `<button class="btn tiny wstar ${vocabOf(x.w) ? 'on' : ''}">${starText(x.w)}</button>` : ''}</div></div>`;
 const starText = w => vocabOf(w) ? '★ 내 단어장에 있어요' : '☆ 내 단어장에 저장';
 function bindWordRows(list, hide, onMark, lid = '') {
   $$('.wline').forEach(card => {
     const x = list[card.dataset.i];
-    if (hide) card.onclick = () => card.classList.toggle('hide');
-    $('.vword', card).onclick = e => { e.stopPropagation(); say(vocabSay(x).replace('〜', '')); };
-    $('.vex', card).onclick = e => e.stopPropagation();
+    if (hide) card.onclick = () => stepRow(card);
+    const hidden = () => card.classList.contains('hide'); // 가려져 있을 때는 어디를 눌러도 다음 단계로
+    $('.vword', card).onclick = e => { if (hidden()) return; e.stopPropagation(); say(vocabSay(x).replace('〜', '')); };
+    $('.vex', card).onclick = e => { if (!hidden()) e.stopPropagation(); };
     $('.vexplay', card).onclick = () => say(x.jp);
     const star = $('.wstar', card);
     if (star) star.onclick = () => { const on = toggleVocab(x.w, x.m, lid, ''); star.classList.toggle('on', on); star.textContent = starText(x.w); toast(on ? '📒 단어장에 저장했어요' : '단어장에서 뺐어요'); };
@@ -1452,7 +1476,7 @@ function wordGroupScreen(k, sub) {
     <div class="row"><button class="btn ${listHide ? 'primary' : ''}" id="wHide">🙈 뜻 가리고 외우기</button><button class="btn ${listHide ? '' : 'primary'}" id="wShow">뜻 보기</button></div>
     ${hard ? '' : `<div class="sortbar"><span class="small muted">보기</span><button class="chip ${skip ? '' : 'on'}" data-skip="">모두</button><button class="chip ${skip ? 'on' : ''}" data-skip="1">○는 빼고</button></div>`}
     <div class="v-count" id="vCount">${count()}</div>
-    <p class="guide">${listHide ? '줄을 누르면 뜻과 예문이 보여요.' : '단어를 누르면 발음, 🔊로 예문을 들어요.'} 외웠으면 ○, 애매하면 △, 모르면 ✕를 누르세요. 같은 것을 다시 누르면 지워져요. 표시한 단어는 "오늘의 단어"에서 다시 나와요.</p>
+    <p class="guide">${listHide ? HIDE_GUIDE : '단어를 누르면 발음, 🔊로 예문을 들어요. 외웠으면 ○, 애매하면 △, 모르면 ✕를 누르세요.'} 같은 것을 다시 누르면 지워져요. 표시한 단어는 "오늘의 단어"에서 다시 나와요.</p>
     ${list.length ? '' : `<div class="card center muted">${hard ? '△나 ✕로 표시한 단어가 없어요.' : '이 묶음은 모두 ○예요. 👏'}</div>`}
     ${list.map((x, i) => wordRowHTML(x, i, listHide)).join('')}
     <div class="nav">${hard || g === 1 ? '<span></span>' : `<button class="btn ghost" id="wPrev">← ${g - 1}묶음</button>`}${hard || g === groups.length ? `<button class="btn primary" id="wAll">${L.name} 전체 보기</button>` : `<button class="btn primary" id="wNext">${g + 1}묶음 →</button>`}</div>`);
