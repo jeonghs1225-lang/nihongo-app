@@ -11,6 +11,7 @@
 - `app/lessons-l2.js` ~ `app/lessons-l7.js` – て형, 반말, N5 완성, N4 수업 데이터 (파일 이름은 처음 만들 때의 레벨, 지금 레벨은 levels.js)
 - `app/lessons-plus.js` – 주제별 단어 수업 (레벨 1~3 문법 + N4~N3 단어). 테스트와 핵심 정리 예문도 함께 있음
 - `app/wordlists.js` – N5·N4 단어장 (단어, 뜻, 예문)
+- `app/gap.js` – 예문에서 단어를 찾아 빈칸으로 만들기
 - `app/wordmarks.js` – 단어의 ○△✕ 표시와 다음에 볼 날 ("오늘의 단어")
 - `app/core.js` – 예문에서 굵게 보여줄 핵심 구문 위치
 - `app/points-ex.js` – 핵심 정리 항목마다 붙는 짧은 예문

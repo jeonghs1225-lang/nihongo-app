@@ -12,6 +12,7 @@ import { ROLEPLAYS, RP_WORDS } from './roleplays.js';
 import { coreHTML, addMarks } from './core.js';
 import { judge, ALT_TEXTS } from './answers.js';
 import { INTERVALS, dayStart, isNew, isKnown, isLearning, isDue, isHard, isResting, nextMark, pickMark, knowMark, restMark, fixMarks } from './wordmarks.js';
+import { splitWord } from './gap.js';
 import { addSwaps } from './why.js';
 import { initSync, syncNow, syncOn, syncStatus, scheduleSync, makeCode, normCode, hasAccount, CODE_MIN, SYNC_READY } from './sync.js';
 import { initBackup, scheduleBackup, backupNow, backupStatus, listBackups, loadBackup, canFolder, chooseFolder, allowFolder, forgetFolder, backupFile, readBackupFile, restore, countOf } from './backup.js';
@@ -836,18 +837,20 @@ const newDeck = (key, dir, cards) => (deck = { key, dir, queue: shuffle(cards), 
 const wordFace = x => { const s = x.r ? x.w : toSurface(x.w), r = x.r || toReading(x.w); return `<b class="f-word">${escapeHTML(s)}${x.na ? `<small>(${x.na})</small>` : ''}</b>${r !== s ? `<span class="f-read">${escapeHTML(r)}</span>` : ''}`; };
 // head(d, x) 카드 위쪽 줄, when(x, 표시, 처음 누르는지) 버튼의 작은 글씨 ("오늘의 단어")
 // hint: 일본어 → 뜻에서 발음도 가리고, 한 번 누르면 예문, 한 번 더 누르면 발음과 뜻
+// 뜻 → 일본어: 뜻과 예문 해석을 보고 말하기. 막히면 그 단어만 비운 일본어 예문이 힌트 (.s0 해석만 → .s1 빈칸 예문 → 정답)
+// once: 테스트. △ · ✕도 다시 나오지 않고 한 번씩만
 function runDeck(box, d, opts) {
   const { onMark, onDone, head, when } = opts;
-  const x = d.queue[0], a = d.dir === 'a', hint = opts.hint && a;
+  const x = d.queue[0], a = d.dir === 'a', hint = opts.hint && a, blank = !a && x?.jp && blankHTML(x);
   if (!x) return onDone(d);
   const both = hint && /[一-鿿]/.test(toSurface(x.w)), known = d.total - d.queue.length, mean = `<b class="f-mean">${escapeHTML(x.m)}</b>`;
   box.innerHTML = `<div class="deck-top">${head ? head(d, x) : `<span>남은 단어 <b>${d.queue.length}</b></span><span>외운 단어 <b>${known}</b></span>`}</div>
     <div class="progress"><div style="width:${known / d.total * 100}%"></div></div>
-    <div class="card flash ${hint ? 'hint' : ''}"><button class="btn icon tiny f-say" aria-label="발음 듣기" ${a && !hint ? '' : 'hidden'}>🔊</button>
+    <div class="card flash ${hint ? 'hint' : a ? '' : 's0'}"><button class="btn icon tiny f-say" aria-label="발음 듣기" ${a && !hint ? '' : 'hidden'}>🔊</button>
       <div>${a ? wordFace(x) : mean}</div><p class="muted small f-tip">${a ? `${both ? '발음과 뜻' : '뜻'}을 떠올려 보세요` : '일본어를 소리 내어 말해 보세요'}</p>
       <div class="f-back" hidden>${a ? mean : wordFace(x)}</div>
-      <div class="vex" hidden><button class="btn icon tiny vexplay" aria-label="예문 듣기">🔊</button><span class="jp">${hint ? exHideHTML(x.jp, x) : toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div></div></div>
-    <div class="deck-btns"><button class="btn primary" id="flip">${hint && x.jp ? '예문 보기' : both ? '발음과 뜻 보기' : a ? '뜻 보기' : '일본어 보기'}</button></div>`;
+      <div class="vex" ${a || !x.jp ? 'hidden' : ''}><button class="btn icon tiny vexplay" aria-label="예문 듣기">🔊</button><span class="jp">${hint ? exHideHTML(x.jp, x) : blank || toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div></div></div>
+    <div class="deck-btns">${blank ? '<button class="btn" id="dHint">💡 힌트 보기</button>' : ''}<button class="btn primary" id="flip">${hint && x.jp ? '예문 보기' : both ? '발음과 뜻 보기' : a ? '뜻 보기' : '정답 보기'}</button></div>`;
   const sayWord = () => say(vocabSay(x));
   const open = () => {
     if ($('.f-back', box).hidden === false) return;
@@ -855,18 +858,23 @@ function runDeck(box, d, opts) {
       $('.vex', box).hidden = false; $('#flip').textContent = both ? '발음과 뜻 보기' : '뜻 보기';
       $('.f-tip', box).textContent = '예문을 보고 짐작해 보세요 (짐작했으면 △)'; return;
     }
-    $('.flash', box).classList.remove('hint');
+    $('.flash', box).classList.remove('hint', 's0', 's1');
     $('.f-back', box).hidden = $('.f-say', box).hidden = false; $('.vex', box).hidden = !x.jp; $('.f-tip', box).hidden = true;
     $('.deck-btns', box).innerHTML = ['x', 't', 'o'].map(k => `<button class="btn mk-${k}" data-mk="${k}"><b>${VMARKS[k][0]}</b> ${VMARKS[k][1]}${when ? `<small>${when(x, k, !(x.w in d.first))}</small>` : ''}</button>`).join('');
     $$('.deck-btns [data-mk]', box).forEach(b => b.onclick = () => {
       const mk = b.dataset.mk, first = !(x.w in d.first);
       if (first) d.first[x.w] = mk;
-      d.queue.shift(); if (mk !== 'o') d.queue.splice(mk === 'x' ? 2 : 5, 0, x);
+      d.queue.shift(); if (mk !== 'o' && !opts.once) d.queue.splice(mk === 'x' ? 2 : 5, 0, x);
       onMark(x, mk, first); runDeck(box, d, opts);
     });
     sayWord();
   };
-  $('.flash', box).onclick = open; $('#flip').onclick = open;
+  const showHint = () => {
+    $('.flash', box).classList.replace('s0', 's1'); $('#dHint').remove();
+    $('.f-tip', box).textContent = '빈칸에 들어갈 말은? (힌트로 맞히면 △)';
+  };
+  $('.flash', box).onclick = () => blank && $('.flash.s0', box) ? showHint() : open(); $('#flip').onclick = open;
+  if (blank) $('#dHint').onclick = showHint;
   $('.f-say', box).onclick = e => { e.stopPropagation(); sayWord(); };
   $('.vexplay', box).onclick = e => { e.stopPropagation(); say(x.jp); };
 }
@@ -1197,11 +1205,11 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
 }
 
 // ---------- 단어장 ----------
-// 주소: vocab 첫 화면 / vocab/today 오늘의 단어 / vocab/hard 자꾸 틀리는 말 / vocab/mine 내 단어장 / vocab/n5 전체 / vocab/n5/3 3묶음 / vocab/n5/hard △·✕만
+// 주소: vocab 첫 화면 / vocab/today 오늘의 단어 / vocab/test 한국어 → 일본어 테스트 / vocab/hard 자꾸 틀리는 말 / vocab/mine 내 단어장 / vocab/n5 전체 / vocab/n5/3 3묶음 / vocab/n5/hard △·✕만
 function vocabRoute() {
   const [, k, sub] = location.hash.replace(/^#\/?/, '').split('/');
   if (WORDLISTS[k]) return sub ? wordGroupScreen(k, sub) : wordListScreen(k);
-  return k === 'today' ? todayScreen() : k === 'hard' ? hardScreen() : k === 'mine' ? vocabScreen() : vocabHome();
+  return k === 'today' ? todayScreen() : k === 'test' ? wordTestScreen() : k === 'hard' ? hardScreen() : k === 'mine' ? vocabScreen() : vocabHome();
 }
 const vocabTabs = on => `<div class="v-tabs">${[['mine', '내 단어장', store.vocab.length], ...Object.entries(WORDLISTS).map(([k, L]) => [k, L.name, L.items.length])]
   .map(([k, name, n]) => `<button class="${k === on ? 'on' : ''}" data-tab="${k}" aria-pressed="${k === on}">${name} <small>${n}</small></button>`).join('')}</div>`;
@@ -1222,6 +1230,12 @@ function exHideHTML(jp, x) {
   const all = [...html.matchAll(re)], near = all.filter(([, k]) => ks.some(q => k.includes(q) || q.includes(k)));
   const pick = [all.filter(([, k]) => ks.includes(k)), near.filter(([, , r]) => r.includes(read)), near].find(m => m.length) || [];
   return html.replace(re, (m, k, r) => pick.some(p => p[1] === k && p[2] === r) ? `<ruby class="r-hide">${k}<rt>${r}</rt>` : m);
+}
+// 그 단어만 비운 예문. 정답을 보면 빈칸에 단어가 나옴. 못 찾으면 ''
+function blankHTML(x) {
+  const g = splitWord(x.jp, x.w, x.r); if (!g) return '';
+  const word = `<span class="gap"><span>${toRubyHTML(g.word)}</span></span>`;
+  return toRubyHTML(g.before) + (g.cut ? `<span class="g-cut">${g.cut[0]}<span class="gap"></span>${g.cut[1]}</span><span class="g-full">${word}</span>` : word) + toRubyHTML(g.after);
 }
 // 뜻 가리고 외우기: 한자만 → 누르면 예문(.hint) → 한 번 더 누르면 발음과 뜻 → 다시 가림
 function stepRow(card) {
@@ -1339,6 +1353,7 @@ function vocabHome() {
       ${p.rest ? `<p class="muted small">복습이 ${WORD_MAX}개를 넘어서 오늘은 새 단어를 쉬어요.</p>` : ''}</div>
     <div class="td-goal"><span class="small muted">하루 새 단어</span>${WORD_GOALS.map(n => `<button class="chip ${n === wordGoal() ? 'on' : ''}" data-goal="${n}" aria-pressed="${n === wordGoal()}">${n}개</button>`).join('')}</div>
     ${Object.keys(WORDLISTS).map(k => `<button class="card wb" data-to="vocab/${k}">${wordBarHTML(k)}<small class="muted">전체 보기 ›</small></button>`).join('')}
+    <button class="btn wide" data-to="vocab/test">🗣 한국어 → 일본어 테스트</button>
     <div class="row td-links"><button class="btn" data-to="vocab/mine">⭐ 내 단어장 ${store.vocab.length}</button><button class="btn" data-to="vocab/hard">🔁 자꾸 틀리는 말 ${hard}</button></div>
     <p class="muted small">○△✕를 누른 단어는 모두 여기서 복습해요. 단어 수업과 내 단어장에서 누른 것도 들어와요. ○를 누를 때마다 1일, 3일, 7일, 14일, 30일 뒤로 늘어나요.</p>`);
   if ($('#tdGo')) $('#tdGo').onclick = () => go('vocab/today');
@@ -1404,6 +1419,36 @@ function wordsDone() {
   if ($('#tdHard')) $('#tdHard').onclick = () => go('vocab/hard');
   if ($('#tdMore')) $('#tdMore').onclick = () => { moreWords(); drawToday(); };
   $('#tdHome').onclick = () => go('vocab');
+}
+// 한국어 → 일본어 테스트: 외우는 중이거나 외운 단어에서 10개. 말해 보고 스스로 ○△✕ (단어 하나는 음성인식이 자주 틀림)
+// △ · ✕를 누르면 내일 복습에 나옴. ○는 볼 날이 된 단어만 날짜가 늘어나고, 오늘 이미 △ · ✕를 누른 단어는 그대로 둠
+const WORD_TEST = 10;
+let wtest = null; // { d, xs, again 틀린 것만 다시 (기록하지 않음) }
+const testMark = (k, mk) => { const e = store.wmarks[k]; return mk === 'o' && e?.[1] >= dayStart() && /[tx]/.test(e[0]) ? e : nextMark(baseOf(k), mk); };
+const startTest = (xs, again = false) => { wtest = { xs, again, d: { dir: 'b', queue: shuffle(xs), total: xs.length, first: {} } }; };
+function wordTestScreen() {
+  if (!wtest?.d.queue.length) startTest(shuffle(wordsWhere(e => !waiting(e) && (isLearning(e) || isKnown(e)))).slice(0, WORD_TEST));
+  const { d, xs, again } = wtest;
+  if (!xs.length) {
+    render('<h1>🗣 한국어 → 일본어 테스트</h1><div class="card center"><div class="big-emoji">📒</div><p>아직 외운 단어가 없어요.</p><p class="muted small">"오늘의 단어"에서 단어를 먼저 외우면 여기에 나와요.</p><button class="btn primary" id="tToday">오늘의 단어</button></div>');
+    $('#tToday').onclick = () => go('vocab/today'); return;
+  }
+  render('<div class="td-head"><b>🗣 한국어 → 일본어 테스트</b></div><div id="wbox"></div>');
+  runDeck($('#wbox'), d, {
+    once: true,
+    head: (d, x) => `<span>${again ? '틀린 단어' : '문제'} <b>${d.total - d.queue.length + 1}</b> / ${d.total}</span><span>${escapeHTML(x.from)}</span>`,
+    when: again ? null : (x, mk) => whenText(testMark(x.k, mk)),
+    onMark: (x, mk) => {
+      if (!again) { const e = testMark(x.k, mk); if (e !== store.wmarks[x.k]) setMark(x.k, mk); logDay(store.days, 'W-list', x.k, mk === 'o' ? 'ok' : 'ng'); save(); }
+    },
+    onDone: () => {
+      const n = mk => xs.filter(x => d.first[x.w] === mk).length, miss = xs.filter(x => d.first[x.w] !== 'o');
+      $('#wbox').innerHTML = `<div class="card center"><div class="big-emoji">${miss.length ? '✨' : '🎉'}</div><h2>${xs.length}개 중 ${n('o')}개 ○</h2><p class="muted">△ ${n('t')}개 · ✕ ${n('x')}개${miss.length && !again ? '<br>내일 복습에 다시 나와요' : ''}</p>
+        <div class="row center">${miss.length ? `<button class="btn primary" id="tMiss">${miss.length}개만 다시</button>` : ''}<button class="btn ${miss.length ? '' : 'primary'}" id="tMore">새로 ${WORD_TEST}개</button><button class="btn" id="tHome">단어장</button></div></div>${missedWordsHTML(miss.map(x => [x, d.first[x.w]]))}`;
+      if (miss.length) $('#tMiss').onclick = () => { startTest(miss, true); wordTestScreen(); };
+      $('#tMore').onclick = wordTestScreen; $('#tHome').onclick = () => go('vocab');
+    },
+  });
 }
 // 자꾸 틀리는 말: ✕를 세 번 이상 누른 단어. 헷갈리는 말과 함께 보고, 하나를 2주 동안 쉬게 할 수 있음
 function hardScreen() {
@@ -2411,7 +2456,7 @@ const drawSyncWarn = () => { if (syncOn() && $('#syncInfo')) $('#syncInfo').inne
 initSync({ store, save, fix: d => { fixSpelling(d); fixWords(d); }, onStatus: drawSyncWarn, onChanged: () => {
   fixVocab();
   // 통화·설정·복습·시험 중이거나 질문 창이 열려 있으면 화면을 다시 그리지 않음 (하던 일이 끊김)
-  if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|vquiz|forms|vocab\/(n\d\/|today|hard))/.test(location.hash) || (vocabHide && location.hash === '#vocab/mine')) return;
+  if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|vquiz|forms|vocab\/(n\d\/|today|test|hard))/.test(location.hash) || (vocabHide && location.hash === '#vocab/mine')) return;
   keepScroll(route);
 } });
 // 매일 자동 저장: 앱을 열 때(연동으로 합치기 전), 공부한 뒤 20초 후, 화면을 떠날 때
