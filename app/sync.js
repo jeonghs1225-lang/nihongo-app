@@ -120,9 +120,11 @@ export function merge(a, b) {
   o.vocab = list(a.vocab, b.vocab, x => x.w, 'v:');
   o.tests = { ...b.tests }; // 과 테스트 점수는 최근 것
   for (const [k, t] of Object.entries(a.tests || {})) if (!(o.tests[k]?.at > t.at)) o.tests[k] = t;
-  for (const key of ['marks', 'wmarks']) { // 어려운 과 표시와 N5·N4 단어장의 ○△✕는 나중에 누른 쪽
+  // 어려운 과 표시와 단어의 ○△✕는 나중에 누른 쪽. 누른 때가 같으면 다음에 볼 날이 있는 쪽, 그중 이른 쪽 (두 기기가 서로 되돌리지 않게)
+  const keep = (p, m) => p && (p[1] > m[1] || (p[1] === m[1] && (p.length > m.length || (p.length === m.length && p[3] < m[3]))));
+  for (const key of ['marks', 'wmarks']) {
     o[key] = { ...b[key] };
-    for (const [k, m] of Object.entries(a[key] || {})) if (!(o[key][k]?.[1] > m[1])) o[key][k] = m;
+    for (const [k, m] of Object.entries(a[key] || {})) if (!keep(o[key][k], m)) o[key][k] = m;
   }
   o.days = mergeDays(a.days, b.days);
   o.usage = { ...b.usage };

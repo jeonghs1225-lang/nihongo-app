@@ -416,3 +416,14 @@ details.summary > summary { cursor: pointer; padding: 2px 0; }
 .gap-card .play, .gap-card .slow, .gap-card .ask { display: none; }
 /* 32차: 홈의 단어 수업 목록 (주제 이름 + 단어들) */
 .lesson-item .txt b.w-topic { font-size: 1.2rem; } .w-list { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: .98rem; line-height: 1.9; color: var(--muted); }
+
+/* 33차: 단어장 첫 화면과 "오늘의 단어" */
+.td-title { margin: 0 0 8px; font-size: 1.15rem; } .td-nums { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 12px; } .td-nums span { font-size: .88rem; color: var(--muted); } .td-nums b { display: block; font-size: 1.8rem; line-height: 1.25; color: var(--ink); }
+.td-goal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 2px; } .td-goal > span { margin-right: auto; } .td-goal .chip { padding: 6px 14px; } .td-goal .chip.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.wb { display: block; width: 100%; font: inherit; text-align: left; color: var(--ink); cursor: pointer; } .wb > small { display: block; margin-top: 6px; text-align: right; } .wb-text { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 8px; } .wb-text + .wl-bar { height: 8px; }
+.td-links .btn { flex: 1; padding-left: 6px; padding-right: 6px; }
+.td-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 8px; } .td-head > b { font-size: 1.15rem; }
+.deck-btns .btn small { display: block; margin-top: 2px; font-size: .78rem; font-weight: 400; white-space: normal; } .deck-btns .btn:not(.primary) small { color: var(--muted); }
+.flash + .deck-btns + .btn.ghost { margin-top: 10px; }
+.td-day { display: grid; grid-template-columns: 2.6em 1fr 3em; gap: 8px; align-items: center; margin-top: 8px; } .td-day i { height: 8px; overflow: hidden; background: var(--line); border-radius: 4px; } .td-day em { display: block; height: 100%; background: var(--primary); } .td-day b { text-align: right; font-weight: 600; }
+.h-more { margin: -2px 4px 16px; } .h-more .small { margin: 4px 0 8px; line-height: 1.7; }
