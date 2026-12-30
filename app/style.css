@@ -436,3 +436,11 @@ details.summary > summary { cursor: pointer; padding: 2px 0; }
 .flash.s0 .vex .jp, .flash.s0 .vexplay, .flash.s1 .vexplay, .flash.s1 .g-full, .flash:not(.s1) .g-cut { display: none; } .flash.s0 .vex, .flash.s1 .vex { cursor: pointer; } .flash.s0 .vex { text-align: center; }
 .flash.s1 .gap { display: inline-block; min-width: 3.2em; } .flash.s1 .gap > span { visibility: hidden; } .g-cut .gap { height: 1.2em; vertical-align: bottom; }
 .vline.hide.read .w-read { visibility: visible; } /* 36차: 단어 수업은 한자 → 발음 → 뜻 */
+
+/* 37차: 단어 수업의 빈칸 문제 (뜻 고르기 · 단어 고르기). 답을 고르기 전에는 새 단어의 발음을 가림 */
+.bq-sets { display: flex; gap: 6px; margin: 12px 0 4px; } .bq-sets .chip { flex: 1; justify-content: center; text-align: center; padding: 8px 4px; } .bq-sets .chip small { color: var(--muted); } .bq-sets .chip.on { background: var(--primary); color: var(--bg); border-color: var(--primary); } .bq-sets .chip.on small { color: inherit; opacity: .8; }
+.bq > .jp { font-size: 1.25rem; line-height: 2.1; } .bq-ko { margin-top: 4px; font-size: 1.05rem; line-height: 1.9; }
+.bq-word { border-bottom: 2.5px solid var(--accent); font-weight: 700; } .bq:not(.done) .bq-word rt, .bq:not(.done) .bq-opts rt { visibility: hidden; }
+.bq-keep { white-space: nowrap; } .bq-gap { display: inline-block; min-width: 4.5em; margin: 0 3px; border-bottom: 2.5px solid var(--accent); color: var(--accent); font-weight: 700; text-align: center; } .bq-gap:empty::before { content: '\200b'; } .bq-ko b { color: var(--accent); }
+.bq-opts { grid-template-columns: 1fr 1fr; margin-bottom: 4px; } .bq-opts.long { grid-template-columns: 1fr; } .bq-opts .btn { min-width: 0; padding: 10px 6px; color: var(--ink); opacity: 1; word-break: keep-all; } .bq-opts .btn.off { opacity: .6; } .bq-opts .jp { font-size: 1.2rem; line-height: 1.9; } .bq-opts small { display: block; margin-top: 2px; font-size: .85rem; color: var(--muted); }
+.bq-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; } .bq-foot .grade { flex: 1; margin: 0; } .bq-foot .grade small { display: block; font-weight: 400; }

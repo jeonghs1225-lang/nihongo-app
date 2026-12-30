@@ -10,6 +10,7 @@
 - `app/lessons-l1.js` – 정중체 수업 데이터 (`漢字[よみ]` 표기 → 후리가나 자동)
 - `app/lessons-l2.js` ~ `app/lessons-l7.js` – て형, 반말, N5 완성, N4 수업 데이터 (파일 이름은 처음 만들 때의 레벨, 지금 레벨은 levels.js)
 - `app/lessons-plus.js` – 주제별 단어 수업 (레벨 1~3 문법 + N4~N3 단어). 테스트와 핵심 정리 예문도 함께 있음
+- `app/blanks.js` – 단어 수업의 빈칸 문제 예문 (뜻 고르기·단어 고르기)과 보기를 만드는 활용·조사 규칙
 - `app/wordlists.js` – N5·N4 단어장 (단어, 뜻, 예문)
 - `app/gap.js` – 예문에서 단어를 찾아 빈칸으로 만들기
 - `app/wordmarks.js` – 단어의 ○△✕ 표시와 다음에 볼 날 ("오늘의 단어")
