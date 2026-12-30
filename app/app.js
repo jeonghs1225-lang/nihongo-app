@@ -821,7 +821,7 @@ function wordListStep(l) {
   const box = $('#wbox'), fresh = l.cards.every(x => !wmarkOf(x.w)), hide = listHidden[l.id] ?? !fresh, count = () => markCount(l.cards.map(x => wmarkOf(x.w)));
   box.innerHTML = `<div class="row"><button class="btn ${hide ? 'primary' : ''}" id="wHide">🙈 뜻 가리고 외우기</button><button class="btn ${hide ? '' : 'primary'}" id="wShow">뜻 보기</button></div>
     <div class="v-count" id="vCount">${count()}</div>
-    <p class="guide">${hide ? HIDE_GUIDE : '새 단어 10개를 먼저 훑어보세요. 단어를 누르면 발음이 나와요. 다 봤으면 "뜻 가리고 외우기"를 누르세요.'}</p>
+    <p class="guide">${hide ? READ_GUIDE : '새 단어 10개를 먼저 훑어보세요. 단어를 누르면 발음이 나와요. 다 봤으면 "뜻 가리고 외우기"를 누르세요.'}</p>
     ${l.cards.map((x, i) => wordRowHTML(x, i, hide)).join('')}
     <details class="card summary"><summary><b>📝 함께 알아 두기</b></summary>${l.points.map(([h, t], i) => pointHTML(h, t, POINT_EX[l.id]?.[i], i)).join('')}</details>`;
   const set = v => { listHidden[l.id] = v; keepScroll(() => wordListStep(l)); };
@@ -836,27 +836,32 @@ let deck = null; // 하던 카드. 다른 화면에 다녀와도 이어서
 const newDeck = (key, dir, cards) => (deck = { key, dir, queue: shuffle(cards), total: cards.length, first: {} });
 const wordFace = x => { const s = x.r ? x.w : toSurface(x.w), r = x.r || toReading(x.w); return `<b class="f-word">${escapeHTML(s)}${x.na ? `<small>(${x.na})</small>` : ''}</b>${r !== s ? `<span class="f-read">${escapeHTML(r)}</span>` : ''}`; };
 // head(d, x) 카드 위쪽 줄, when(x, 표시, 처음 누르는지) 버튼의 작은 글씨 ("오늘의 단어")
-// hint: 일본어 → 뜻에서 발음도 가리고, 한 번 누르면 예문, 한 번 더 누르면 발음과 뜻
+// 일본어 → 뜻은 한자만 먼저 보임. read (배우는 카드): 누르면 발음, 한 번 더 누르면 뜻과 예문. hint (복습 카드): 누르면 예문, 한 번 더 누르면 발음과 뜻
 // 뜻 → 일본어: 뜻과 예문 해석을 보고 말하기. 막히면 그 단어만 비운 일본어 예문이 힌트 (.s0 해석만 → .s1 빈칸 예문 → 정답)
 // once: 테스트. △ · ✕도 다시 나오지 않고 한 번씩만
 function runDeck(box, d, opts) {
   const { onMark, onDone, head, when } = opts;
-  const x = d.queue[0], a = d.dir === 'a', hint = opts.hint && a, blank = !a && x?.jp && blankHTML(x);
+  const x = d.queue[0], a = d.dir === 'a', kanji = /[一-鿿]/.test(x ? toSurface(x.w) : ''), hint = opts.hint && a, read = opts.read && a && kanji, blank = !a && x?.jp && blankHTML(x);
   if (!x) return onDone(d);
-  const both = hint && /[一-鿿]/.test(toSurface(x.w)), known = d.total - d.queue.length, mean = `<b class="f-mean">${escapeHTML(x.m)}</b>`;
+  const both = (hint || read) && kanji, known = d.total - d.queue.length, mean = `<b class="f-mean">${escapeHTML(x.m)}</b>`;
   box.innerHTML = `<div class="deck-top">${head ? head(d, x) : `<span>남은 단어 <b>${d.queue.length}</b></span><span>외운 단어 <b>${known}</b></span>`}</div>
     <div class="progress"><div style="width:${known / d.total * 100}%"></div></div>
-    <div class="card flash ${hint ? 'hint' : a ? '' : 's0'}"><button class="btn icon tiny f-say" aria-label="발음 듣기" ${a && !hint ? '' : 'hidden'}>🔊</button>
+    <div class="card flash ${hint || read ? 'hint' : a ? '' : 's0'}"><button class="btn icon tiny f-say" aria-label="발음 듣기" ${a && !hint && !read ? '' : 'hidden'}>🔊</button>
       <div>${a ? wordFace(x) : mean}</div><p class="muted small f-tip">${a ? `${both ? '발음과 뜻' : '뜻'}을 떠올려 보세요` : '일본어를 소리 내어 말해 보세요'}</p>
       <div class="f-back" hidden>${a ? mean : wordFace(x)}</div>
       <div class="vex" ${a || !x.jp ? 'hidden' : ''}><button class="btn icon tiny vexplay" aria-label="예문 듣기">🔊</button><span class="jp">${hint ? exHideHTML(x.jp, x) : blank || toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div></div></div>
-    <div class="deck-btns">${blank ? '<button class="btn" id="dHint">💡 힌트 보기</button>' : ''}<button class="btn primary" id="flip">${hint && x.jp ? '예문 보기' : both ? '발음과 뜻 보기' : a ? '뜻 보기' : '정답 보기'}</button></div>`;
+    <div class="deck-btns">${blank ? '<button class="btn" id="dHint">💡 힌트 보기</button>' : ''}<button class="btn primary" id="flip">${hint && x.jp ? '예문 보기' : read ? '발음 보기' : both ? '발음과 뜻 보기' : a ? '뜻 보기' : '정답 보기'}</button></div>`;
   const sayWord = () => say(vocabSay(x));
   const open = () => {
     if ($('.f-back', box).hidden === false) return;
     if (hint && x.jp && $('.vex', box).hidden) {
       $('.vex', box).hidden = false; $('#flip').textContent = both ? '발음과 뜻 보기' : '뜻 보기';
       $('.f-tip', box).textContent = '예문을 보고 짐작해 보세요 (짐작했으면 △)'; return;
+    }
+    const said = read && !$('.flash.hint', box);
+    if (read && !said) { // 한자 → 발음
+      $('.flash', box).classList.remove('hint'); $('.f-say', box).hidden = false; $('#flip').textContent = '뜻 보기';
+      $('.f-tip', box).textContent = '뜻은? (발음을 보고 떠올렸으면 △)'; return sayWord();
     }
     $('.flash', box).classList.remove('hint', 's0', 's1');
     $('.f-back', box).hidden = $('.f-say', box).hidden = false; $('.vex', box).hidden = !x.jp; $('.f-tip', box).hidden = true;
@@ -867,7 +872,7 @@ function runDeck(box, d, opts) {
       d.queue.shift(); if (mk !== 'o' && !opts.once) d.queue.splice(mk === 'x' ? 2 : 5, 0, x);
       onMark(x, mk, first); runDeck(box, d, opts);
     });
-    sayWord();
+    if (!said) sayWord();
   };
   const showHint = () => {
     $('.flash', box).classList.replace('s0', 's1'); $('#dHint').remove();
@@ -884,6 +889,7 @@ function cardStep(l, dir) {
   const box = $('#wbox'), key = l.id + dir, next = dir === 'a' ? 2 : 3;
   if (deck?.key !== key || !deck.queue.length) newDeck(key, dir, l.cards);
   const opts = {
+    read: true,
     onMark: (x, mk, first) => markWord(l.id, x.w, dir, mk, first),
     onDone: d => {
       const miss = l.cards.filter(x => d.first[x.w] && d.first[x.w] !== 'o').map(x => [x, d.first[x.w]]);
@@ -1238,12 +1244,15 @@ function blankHTML(x) {
   return toRubyHTML(g.before) + (g.cut ? `<span class="g-cut">${g.cut[0]}<span class="gap"></span>${g.cut[1]}</span><span class="g-full">${word}</span>` : word) + toRubyHTML(g.after);
 }
 // 뜻 가리고 외우기: 한자만 → 누르면 예문(.hint) → 한 번 더 누르면 발음과 뜻 → 다시 가림
-function stepRow(card) {
+// sayRead: 단어 수업. 한자만 → 발음(.read, 소리도 남) → 뜻과 예문
+function stepRow(card, sayRead = null) {
   const c = card.classList;
   if (!c.contains('hide')) c.add('hide');
+  else if (sayRead) { if (!c.contains('read') && $('.w-read', card)) { c.add('read'); sayRead(); } else c.remove('hide', 'read'); }
   else if (!c.contains('hint') && $('.vex', card)) c.add('hint');
   else c.remove('hide', 'hint');
 }
+const READ_GUIDE = '한자만 보고 발음과 뜻을 떠올려 보세요. 줄을 누르면 발음이, 한 번 더 누르면 뜻과 예문이 보여요. 둘 다 떠올렸으면 ○, 발음을 보고 뜻이 떠올랐으면 △, 모르면 ✕를 누르세요.';
 const HIDE_GUIDE = '한자만 보고 발음과 뜻을 떠올려 보세요. 줄을 누르면 예문이, 한 번 더 누르면 발음과 뜻이 보여요. 둘 다 떠올렸으면 ○, 예문을 보고 짐작했으면 △, 모르면 ✕를 누르세요.';
 const vocabWordHTML = x => { const surf = toSurface(x.w), read = x.r || (surf !== x.w ? toReading(x.w) : ''); return `${escapeHTML(x.r ? x.w : surf)}${read ? ` <small class="muted w-read">${escapeHTML(read)}</small>` : ''}`; };
 const vocabSay = x => (x.r ? x.r.split('/')[0] : toReading(x.w));
@@ -1384,7 +1393,7 @@ function drawToday() {
   render(`<div class="td-head"><b>${learn ? '새 단어 외우기' : '복습'}</b><span class="sortbar">${[['a', '일본어 → 뜻'], ['b', '뜻 → 일본어']].map(([k, t]) => `<button class="chip ${k === d.dir ? 'on' : ''}" data-dir="${k}">${t}</button>`).join('')}</span></div><div id="wbox"></div>`);
   $$('[data-dir]').forEach(b => b.onclick = () => { store.ui.wordDir = d.dir = b.dataset.dir; save(); drawToday(); }); // 남은 카드부터 바뀐 방향으로
   runDeck($('#wbox'), d, {
-    hint: !learn, // 방금 고른 새 단어는 발음을 보면서 외움
+    hint: !learn, read: learn,
     head: (d, x) => `<span>${learn ? '새 단어' : '복습'} <b>${d.total - d.queue.length + 1}</b> / ${d.total}</span><span>${escapeHTML(x.from)}</span>`,
     when: (x, mk, first) => mk !== 'o' && (learn || !first) ? '조금 뒤 다시' : whenText(first ? nextMark(baseOf(x.k), mk) : store.wmarks[x.k]),
     onMark: (x, mk, first) => { if (first) setMark(x.k, mk); logDay(store.days, 'W-list', x.k, mk === 'o' ? 'ok' : 'ng'); save(); },
@@ -1495,7 +1504,7 @@ const starText = w => vocabOf(w) ? '★ 내 단어장에 있어요' : '☆ 내 �
 function bindWordRows(list, hide, onMark, lid = '') {
   $$('.wline').forEach(card => {
     const x = list[card.dataset.i];
-    if (hide) card.onclick = () => stepRow(card);
+    if (hide) card.onclick = () => stepRow(card, lid && (() => say(vocabSay(x))));
     const hidden = () => card.classList.contains('hide'); // 가려져 있을 때는 어디를 눌러도 다음 단계로
     $('.vword', card).onclick = e => { if (hidden()) return; e.stopPropagation(); say(vocabSay(x).replace('〜', '')); };
     $('.vex', card).onclick = e => { if (!hidden()) e.stopPropagation(); };
