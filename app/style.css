@@ -415,7 +415,9 @@ details.summary > summary { cursor: pointer; padding: 2px 0; }
 #wbox + .btn.wide { margin-top: 26px; }
 .gap-card .play, .gap-card .slow, .gap-card .ask { display: none; }
 /* 32차: 홈의 단어 수업 목록 (주제 이름 + 단어들) */
-.lesson-item .txt b.w-topic { font-size: 1.2rem; } .w-list { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: .98rem; line-height: 1.9; color: var(--muted); }
+.lesson-item .txt b.w-topic { font-size: 1.2rem; } .w-list { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: .98rem; line-height: 1.9; color: var(--w-new); --w-new: #a9adb6; --w-weak: #d94f3d; }
+.w-list .w-ok { color: var(--ink); } .w-list .w-weak { color: var(--w-weak); font-weight: 700; } /* 38차: 외운 상태에 따라 색을 다르게 */
+@media (prefers-color-scheme: dark) { .w-list { --w-new: #666c79; --w-weak: #ea7a6a; } }
 
 /* 33차: 단어장 첫 화면과 "오늘의 단어" */
 .td-title { margin: 0 0 8px; font-size: 1.15rem; } .td-nums { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 12px; } .td-nums span { font-size: .88rem; color: var(--muted); } .td-nums b { display: block; font-size: 1.8rem; line-height: 1.25; color: var(--ink); }

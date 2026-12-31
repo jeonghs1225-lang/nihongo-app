@@ -631,7 +631,7 @@ function homeScreen() {
           <button class="txt"><b class="${l.words ? 'w-topic' : l.ex ? 'ex' : ''}">${l.ex && !l.words ? exHTML(l.ex) : escapeHTML(l.pattern)}${l.gram ? ` <span class="form-tag">레벨 ${l.gram} 문법</span>` : ''}${FORM_LINKS[l.id] ? ' <span class="form-tag">✏️ 활용 연습</span>' : ''}</b></button>
           <span class="side">${nWrong || isDone || pct > 0 ? `<span class="chk">${nWrong ? `<span class="wrong-badge">${l.words ? '△✕' : '오답'} ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : ''}</span>` : ''}
             <button class="btn test-btn" data-test="${l.id}" aria-label="${i + 1}과 테스트">📝 ${t ? `${t.ok}/${t.n}` : '테스트'}</button></span>
-          <span class="sub">${l.words ? `<span class="w-list">${l.words.map(([w]) => `<span>${toRubyHTML(w)}</span>`).join('')}</span>` : `${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.ko)}</small>`}${markTag(l.id)}
+          <span class="sub">${l.words ? `<span class="w-list">${l.words.map(([w]) => `<span class="${wordState(w)}">${toRubyHTML(w)}</span>`).join('')}</span>` : `${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.ko)}</small>`}${markTag(l.id)}
             ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
         </div>`;
       }).join('')}
@@ -819,6 +819,8 @@ function lessonScreen(id, step) {
 
 // ---------- 단어 수업 ----------
 // 단어 목록(뜻 가리기) → 뜻 고르기 → 단어 고르기 → 말하기(빈칸 문장)
+// 홈 목록의 단어 색: 표시 없음(아직 안 배움) 연한 회색 · ○ 검정 · △✕ 빨강 (옆의 △✕ 개수와 같은 단어)
+const wordState = w => ({ o: 'w-ok', t: 'w-weak', x: 'w-weak' })[wmarkOf(w)] || '';
 const weakWords = l => l.cards.filter(x => /[tx]/.test(wmarkOf(x.w)));
 const listHidden = {}; // 과 id → 단어 목록에서 뜻을 가렸는지. 고르기 전에는, 처음 보는 과면 뜻을 보여 줌
 function wordListStep(l) {
