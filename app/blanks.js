@@ -953,6 +953,16 @@ const formOf = (forms, text) => Object.keys(forms).find(k => forms[k] === text);
 // BLANKS[과 id] = [{ w, set 0~5, jp · ko 문장 { a 앞, w 빈칸, b 뒤 }, opts 보기로 쓸 수 있는 것 [{ w, m 뜻, jp, ko }], ans 답 }]
 export const BLANKS = {};
 export const BLANK_SETS = 3; // 뜻 고르기 · 단어 고르기 각각의 세트 수
+export const KINDS = {}; // 새 단어 → 종류 (n s 5 1 i na)
+// "익히기"의 보기에 섞는 쉬운 N5 단어. 뜻은 wordlists.js에서 찾음. 새 단어와 뜻이 비슷한 것(友達 ↔ 親友, 電話 ↔ 連絡)은 넣지 않음
+export const EASY = {
+  사람: ['先生[せんせい]', '医者[いしゃ]', '学生[がくせい]', '会社員[かいしゃいん]', '母[はは]', '父[ちち]', '弟[おとうと]'],
+  n: ['学校[がっこう]', '電車[でんしゃ]', '時間[じかん]', '天気[てんき]', '料理[りょうり]', '部屋[へや]', '駅[えき]', '映画[えいが]'],
+  s: ['勉強[べんきょう]', '掃除[そうじ]', '洗濯[せんたく]', '散歩[さんぽ]', '宿題[しゅくだい]', '旅行[りょこう]', '料理[りょうり]'],
+  v: ['食[た]べる', '飲[の]む', '見[み]る', '読[よ]む', '買[か]う', '歩[ある]く', '寝[ね]る', '起[お]きる'],
+  i: ['高[たか]い', '新[あたら]しい', '大[おお]きい', '小[ちい]さい', '安[やす]い', '古[ふる]い', '長[なが]い', '暑[あつ]い'],
+  na: ['元気[げんき]', '有名[ゆうめい]', '静[しず]か', '便利[べんり]', '暇[ひま]', '上手[じょうず]'],
+};
 const errors = [];
 export const blankErrors = errors; // 검사용
 const cutOut = s => { const [, a, w, b] = s.match(/^([^{]*)\{([^}]*)\}([^{]*)$/) || errors.push('빈칸이 하나가 아님: ' + s) && ['', s, '', '']; return { a, w, b }; };
@@ -991,7 +1001,7 @@ for (const line of SRC.split('\n')) {
     const kos = ko.split(', ').map(k => ({ noun: noun ? k : '', forms: noun ? (kind === 's' ? koForms(k + '하') : {}) : koForms(k) }));
     const first = ko.split(', ')[0].split(/[/;]/)[0];
     cur = { w, kind, kos, ja: kind === 'n' ? {} : jaForms(w, kind), m: noun ? first : first.endsWith('+') ? first.slice(0, -1) : first + '다' };
-    words.push(cur); n = 0;
+    words.push(cur); n = 0; if (tag === 'w') KINDS[w] = kind;
   } else items.push({ x: cur, set: n++, jp: cutOut(c[0]), ko: cutOut(c[1] || '') });
 }
 build(id);
