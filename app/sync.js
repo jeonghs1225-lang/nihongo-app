@@ -4,11 +4,11 @@
 // 저장 모양: accounts/<주소>/<앱> = { v: 번호, d: 암호문 }. 번호는 저장할 때마다 1씩 커짐.
 // 두 기기가 동시에 올리면 저장소 규칙(firebase-rules.json)이 늦은 쪽을 거절 → 다시 받아 합친 뒤 올림
 
-import { mergeDays, hashOf } from './days.js';
+import { mergeDays, mergeRev, hashOf } from './days.js';
 
 const DB = 'https://learn-nihongo-c5ff4-default-rtdb.asia-southeast1.firebasedatabase.app'; // Realtime Database 주소 (비밀이 아님. 읽고 쓰려면 연동 코드가 있어야 함). 비어 있으면 연동 기능이 꺼짐
 const APP = 'nihongo';              // 같은 코드를 다른 앱에서도 쓸 수 있게 앱마다 따로 저장
-const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests', 'days', 'marks', 'wmarks'];
+const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests', 'days', 'marks', 'wmarks', 'rev'];
 export const CODE_MIN = 12;
 export const SYNC_READY = !!DB;
 
@@ -127,6 +127,7 @@ export function merge(a, b) {
     for (const [k, m] of Object.entries(a[key] || {})) if (!keep(o[key][k], m)) o[key][k] = m;
   }
   o.days = mergeDays(a.days, b.days);
+  o.rev = mergeRev(a.rev, b.rev);
   o.usage = { ...b.usage };
   for (const [k, u] of Object.entries(a.usage || {})) {
     const w = o.usage[k];

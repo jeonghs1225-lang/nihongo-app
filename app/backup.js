@@ -119,7 +119,7 @@ export async function backupFile() {
   const zip = typeof CompressionStream === 'function', b = await pack(JSON.stringify(snapshot(target)));
   return new File([b], `nihongo-${dayKey()}.json${zip ? '.gz' : ''}`, { type: zip ? 'application/gzip' : 'application/json' });
 }
-const TYPES = { progress: 'o', cards: 'a', stats: 'o', heard: 'o', saved: 'a', vocab: 'a', deleted: 'o', usage: 'o', tests: 'o', days: 'o', marks: 'o', wmarks: 'o', lastStep: 'o', drillPage: 'o', rpDone: 'o', calls: 'a', rpCalls: 'o' };
+const TYPES = { progress: 'o', cards: 'a', stats: 'o', heard: 'o', saved: 'a', vocab: 'a', deleted: 'o', usage: 'o', tests: 'o', days: 'o', marks: 'o', wmarks: 'o', rev: 'o', lastStep: 'o', drillPage: 'o', rpDone: 'o', calls: 'a', rpCalls: 'o' };
 async function parse(bytes) {
   let s;
   try { s = JSON.parse(await unpack(bytes)); } catch { throw new Error('백업 파일이 아니거나 파일이 깨졌어요.'); }

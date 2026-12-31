@@ -42,3 +42,15 @@ export function mergeDays(a = {}, b = {}) {
   }
   return o;
 }
+
+// 날짜별 복습의 진행: rev[날짜][문제] = [마지막으로 복습한 때, 맞혔으면 1, 그때까지 그날 틀린 횟수]. '*all' · '*wrong'은 "처음부터 다시"를 누른 때
+// 두 기기의 기록은 문제마다 나중 것. 마지막으로 복습한 지 30일이 지난 날은 지움 (기록이 계속 쌓이지 않게)
+export function mergeRev(a, b) {
+  const o = {}, old = Date.now() - 30 * 86400000;
+  for (const src of [b, a]) for (const [day, m] of Object.entries(src || {})) {
+    const t = o[day] ??= {};
+    for (const [k, e] of Object.entries(m)) if (!(t[k]?.[0] >= e[0])) t[k] = e;
+  }
+  for (const [day, m] of Object.entries(o)) if (!Object.values(m).some(e => e[0] > old)) delete o[day];
+  return o;
+}
