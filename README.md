@@ -14,6 +14,7 @@
 - `app/wordlists.js` – N5·N4 단어장 (단어, 뜻, 예문)
 - `app/gap.js` – 예문에서 단어를 찾아 빈칸으로 만들기
 - `app/wordmarks.js` – 단어의 ○△✕ 표시와 다음에 볼 날 ("오늘의 단어")
+- `app/choices.js` – 객관식 단어 테스트의 보기 고르기
 - `app/core.js` – 예문에서 굵게 보여줄 핵심 구문 위치
 - `app/points-ex.js` – 핵심 정리 항목마다 붙는 짧은 예문
 - `app/tests.js` – 과 테스트 문장 (과마다 새 문제 5~6개씩 2세트, 대화는 한 문제)
