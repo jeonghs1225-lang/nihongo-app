@@ -15,6 +15,7 @@ import { INTERVALS, dayStart, isNew, isKnown, isLearning, isDue, isHard, isResti
 import { splitWord } from './gap.js';
 import { BLANKS, BLANK_SETS, KINDS, EASY } from './blanks.js';
 import { choicesFor } from './choices.js';
+import { PAIR_KINDS, PAIR_SET } from './pairs.js';
 import { addSwaps } from './why.js';
 import { initSync, syncNow, syncOn, syncStatus, scheduleSync, makeCode, normCode, hasAccount, CODE_MIN, SYNC_READY } from './sync.js';
 import { initBackup, scheduleBackup, backupNow, backupStatus, listBackups, loadBackup, canFolder, chooseFolder, allowFolder, forgetFolder, backupFile, readBackupFile, restore, countOf } from './backup.js';
@@ -31,7 +32,7 @@ const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true,
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
-  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.days ??= {}; s.marks ??= {}; s.wmarks ??= {}; s.rev = mergeRev(s.rev); s.rpDone ??= {}; s.rpCalls ??= {};
+  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.days ??= {}; s.marks ??= {}; s.wmarks ??= {}; s.pmarks ??= {}; s.rev = mergeRev(s.rev); s.rpDone ??= {}; s.rpCalls ??= {};
   // 16차까지 '이어서 하기'에 섞여 있던 롤플레잉을 버튼별로 하나씩 옮김 (가장 최근 것)
   for (const c of s.calls) if (c.rp) s.rpCalls[c.rp.id] ??= c;
   s.calls = s.calls.filter(c => !c.rp); s.deviceId ??= Math.random().toString(36).slice(2, 8);
@@ -1374,11 +1375,11 @@ function speakTest({ queue, title, again, againText = '한 번 더', exitText, e
 }
 
 // ---------- 단어장 ----------
-// 주소: vocab 첫 화면 / vocab/today 오늘의 단어 / vocab/test/n5 테스트 고르기 / vocab/test/n5/go 테스트 / vocab/hard 자꾸 틀리는 말 / vocab/mine 내 단어장 / vocab/n5 전체 / vocab/n5/3 3묶음 / vocab/n5/hard △·✕만
+// 주소: vocab 첫 화면 / vocab/today 오늘의 단어 / vocab/test/n5 테스트 고르기 / vocab/test/n5/go 테스트 / vocab/pairs 헷갈리는 단어 / vocab/pairs/jita/1 세트 / vocab/pairs/again 다시 볼 쌍 / vocab/hard 자꾸 틀리는 말 / vocab/mine 내 단어장 / vocab/n5 전체 / vocab/n5/3 3묶음 / vocab/n5/hard △·✕만
 function vocabRoute() {
   const [, k, sub, step] = location.hash.replace(/^#\/?/, '').split('/');
   if (WORDLISTS[k]) return sub ? wordGroupScreen(k, sub) : wordListScreen(k);
-  return k === 'today' ? todayScreen() : k === 'test' ? (step ? testRun(sub) : testStart(sub)) : k === 'hard' ? hardScreen() : k === 'mine' ? vocabScreen() : vocabHome();
+  return k === 'today' ? todayScreen() : k === 'test' ? (step ? testRun(sub) : testStart(sub)) : k === 'pairs' ? (sub ? pairScreen(sub, Number(step) || 1) : pairHome()) : k === 'hard' ? hardScreen() : k === 'mine' ? vocabScreen() : vocabHome();
 }
 const vocabTabs = on => `<div class="v-tabs">${[['mine', '내 단어장', store.vocab.length], ...Object.entries(WORDLISTS).map(([k, L]) => [k, L.name, L.items.length])]
   .map(([k, name, n]) => `<button class="${k === on ? 'on' : ''}" data-tab="${k}" aria-pressed="${k === on}">${name} <small>${n}</small></button>`).join('')}</div>`;
@@ -1523,7 +1524,7 @@ function vocabHome() {
       ${p.rest ? `<p class="muted small">복습이 ${WORD_MAX}개를 넘어서 오늘은 새 단어를 쉬어요.</p>` : ''}</div>
     <div class="td-goal"><span class="small muted">하루 새 단어</span>${WORD_GOALS.map(n => `<button class="chip ${n === wordGoal() ? 'on' : ''}" data-goal="${n}" aria-pressed="${n === wordGoal()}">${n}개</button>`).join('')}</div>
     ${Object.keys(WORDLISTS).map(k => `<button class="card wb" data-to="vocab/${k}"><span class="wb-text"><b>${WORDLISTS[k].name} <small class="muted">${WORDLISTS[k].items.length}</small></b><small class="muted">전체 보기 ›</small></span>${markBarHTML(listMarks(k))}<span class="v-count">${markCount(listMarks(k))}</span></button>`).join('')}
-    <button class="btn wide" data-to="vocab/test">📝 단어 테스트</button>
+    <div class="row td-links"><button class="btn" data-to="vocab/test">📝 단어 테스트</button><button class="btn" data-to="vocab/pairs">🔀 헷갈리는 단어</button></div>
     <div class="row td-links"><button class="btn" data-to="vocab/mine">⭐ 내 단어장 ${store.vocab.length}</button><button class="btn" data-to="vocab/hard">🔁 자꾸 틀리는 말 ${hard}</button></div>
     <p class="muted small">○△✕를 누른 단어는 모두 여기서 복습해요. 단어 수업과 내 단어장에서 누른 것도 들어와요. ○를 누를 때마다 1일, 3일, 7일, 14일, 30일 뒤로 늘어나요.</p>`);
   if ($('#tdGo')) $('#tdGo').onclick = () => go('vocab/today');
@@ -1720,6 +1721,121 @@ function runPick(box, d, opts) {
   $('#bqGo').focus({ preventScroll: true });
   $('#bqGo').scrollIntoView({ block: 'nearest' });
 }
+// ---------- 헷갈리는 단어 쌍 (48차, pairs.js) ----------
+// 종류를 골라 다섯 쌍씩: 두 단어를 나란히 보고 차이 읽기 → 문장 빈칸에 둘 중 고르기 (쌍마다 넷). 틀린 문제는 세 문제 뒤에 다시
+// 쌍의 결과는 store.pmarks[쌍] = [o t x, 때, 다시 볼 날], 단어의 ○△✕와는 따로. 네 문제를 처음에 다 맞히면 ○, 맞혔지만 애매하다고 누른 것이 있으면 △, 틀린 것이 있으면 ✕. △·✕는 내일부터 "다시 볼 쌍"에 나옴
+// 오늘 푼 문제는 store.rev[오늘]['p:문장'] = [때, 맞혔으면 1, 0 바로 맞힘 · 1 틀린 적 있음 · 2 애매함]에 적어서, 나갔다 오거나 다른 기기에서 열어도 남은 문제부터
+const ALL_PAIRS = PAIR_KINDS.flatMap(K => K.pairs);
+const pairSeen = q => store.rev[dayKey()]?.[q.key];
+const pairMark = p => store.pmarks[p.key]?.[0] || '';
+const pairsAgain = () => ALL_PAIRS.filter(p => /[tx]/.test(pairMark(p)));
+const pairsReady = () => pairsAgain().filter(p => store.pmarks[p.key][2] <= dayStart());
+const pairSets = K => Array.from({ length: Math.ceil(K.pairs.length / PAIR_SET) }, (_, i) => K.pairs.slice(i * PAIR_SET, (i + 1) * PAIR_SET));
+const pairName = p => p.xs.map(x => toSurface(x.w)).join(' · ');
+const pairGrade = hows => hows.includes(1) ? 'x' : hows.includes(2) ? 't' : 'o'; // 네 문제의 결과(0 바로 맞힘 · 1 틀린 적 있음 · 2 애매함) → 쌍의 결과
+function gradePair(p) {
+  const es = p.qs.map(pairSeen); if (!es.every(Boolean)) return;
+  const mk = pairGrade(es.map(e => e[2]));
+  store.pmarks[p.key] = [mk, Date.now(), mk === 'o' ? 0 : dayStart(1)];
+}
+function pairHome() {
+  const again = pairsAgain(), ready = pairsReady(), last = store.ui.pairKind || PAIR_KINDS[0].id;
+  render(`<h1>🔀 헷갈리는 단어</h1>
+    <p class="guide">비슷한 두 단어를 비교해서 보고, 문장의 빈칸에 맞는 말을 골라요. 한 세트는 ${PAIR_SET}쌍이에요.</p>
+    ${again.length ? `<div class="card"><b>다시 볼 쌍 ${again.length}</b><div class="w-list pr-again">${again.map(p => `<span class="mk-${pairMark(p)}">${pairName(p)}</span>`).join('')}</div>
+      ${ready.length ? `<button class="btn primary wide" id="prAgain">다시 풀기 (${Math.min(ready.length, PAIR_SET)}쌍)</button>` : '<p class="muted small">내일 다시 나와요.</p>'}</div>` : ''}
+    ${PAIR_KINDS.map(K => { const sets = pairSets(K), n = K.pairs.filter(p => pairMark(p) === 'o').length, next = sets.findIndex(s => s.some(p => !pairMark(p)));
+      return `<details class="card pr-kind" ${K.id === last ? 'open' : ''}><summary><b>${K.name}</b> <span class="muted small">○ ${n} / ${K.pairs.length}쌍</span><small class="muted">${K.hint}</small></summary>
+        ${sets.map((s, i) => `<button class="pr-set ${i === next ? 'next' : ''}" data-to="vocab/pairs/${K.id}/${i + 1}"><b>${i + 1}세트</b><span class="w-list">${s.map(p => `<span class="${({ o: 'w-ok', t: 'mk-t', x: 'mk-x' })[pairMark(p)] || ''}">${pairName(p)}</span>`).join('')}</span></button>`).join('')}</details>`; }).join('')}
+    <p class="muted small">연한 회색은 아직 안 푼 쌍, 검은색은 모두 맞힌 쌍이에요. <span class="mk-t"><b>파란색</b></span>은 애매했던 쌍, <span class="mk-x"><b>빨간색</b></span>은 틀린 쌍이에요. 단어장의 ○△✕는 바뀌지 않아요.</p>`);
+  $$('[data-to]').forEach(b => b.onclick = () => go(b.dataset.to));
+  if ($('#prAgain')) $('#prAgain').onclick = () => go('vocab/pairs/again');
+}
+let pr = null; // 하던 연습 { id 종류/세트, day, pairs, more 더 연습(기록하지 않음), i 비교해서 보고 있는 쌍, queue 남은 문제(again: 틀려서 다시 나온 것), total, res { 문제: 결과 }, opts 보기 둘, pick 고른 보기, vague 애매하다고 눌렀는지 }
+function startPairs(id, pairs, more = false) {
+  const qs = pairs.flatMap(p => p.qs.map(q => ({ ...q, p, again: !more && pairSeen(q)?.[1] === 0 }))), left = more ? qs : qs.filter(q => !pairSeen(q)?.[1]);
+  const queue = shuffle(left);
+  for (let i = 1; i < queue.length; i++) if (queue[i].p === queue[i - 1].p) { const j = queue.findIndex((q, j) => j > i && q.p !== queue[i].p); if (j > 0) [queue[i], queue[j]] = [queue[j], queue[i]]; } // 같은 쌍이 이어지지 않게
+  pr = { id, day: dayKey(), pairs, more, queue, total: qs.length, i: more || id === 'again' || left.length < qs.length ? pairs.length : 0, res: {}, opts: null, pick: null, vague: false };
+}
+function pairScreen(kind, n) {
+  const K = PAIR_KINDS.find(x => x.id === kind), sets = K && pairSets(K), set = sets?.[n - 1], id = kind === 'again' ? 'again' : `${kind}/${n}`;
+  if (!K && kind !== 'again' || K && !set) return location.replace('#vocab/pairs');
+  if (pr?.id !== id || pr.day !== dayKey()) {
+    const pairs = K ? set : pairsReady().slice(0, PAIR_SET);
+    if (!pairs.length) return location.replace('#vocab/pairs');
+    startPairs(id, pairs);
+    if (K) { store.ui.pairKind = K.id; save(); }
+  }
+  if (!pr.more) pr.queue = pr.queue.filter((q, i) => (!i && pr.pick) || !pairSeen(q)?.[1]); // 다른 기기에서 먼저 푼 문제는 뺌
+  const title = K ? `${K.name} ${n}세트` : '다시 볼 쌍';
+  render(`<div class="td-head"><b>🔀 ${title}${pr.more ? ' · 연습' : ''}</b></div><div id="wbox"></div>`);
+  drawPairs(K, sets, n);
+}
+// 두 단어를 나란히. 뜻과 차이
+const pairCard = p => `<div class="pr-two">${p.xs.map(x => `<div><b class="jp">${toRubyHTML(x.w)}</b><span>${escapeHTML(x.m)}</span></div>`).join('')}</div><div class="lp-note">💡 ${rubyInHTML(p.note)}</div>`;
+function drawPairs(K, sets, n) {
+  const box = $('#wbox'), redraw = () => drawPairs(K, sets, n), { pairs } = pr;
+  if (pr.i < pairs.length) { // 비교해서 보기
+    const p = pairs[pr.i], last = pr.i === pairs.length - 1;
+    box.innerHTML = `<div class="deck-top"><span>비교 <b>${pr.i + 1}</b> / ${pairs.length}</span><button class="btn ghost tiny" id="prSkip">${pr.queue.length ? '바로 문제 풀기' : '결과 보기'}</button></div>
+      <div class="progress"><div style="width:${pr.i / pairs.length * 100}%"></div></div>
+      <div class="card">${pairCard(p)}${p.xs.map((x, i) => `<div class="vex"><button class="btn icon tiny vexplay" data-i="${i}" aria-label="예문 듣기">🔊</button><span class="jp">${toRubyHTML(x.jp)}</span><div class="ko small">${escapeHTML(x.ko)}</div></div>`).join('')}</div>
+      <div class="bq-foot">${pr.i ? '<button class="btn" id="prBack" aria-label="앞 쌍">←</button>' : ''}<button class="btn icon" id="prSay" aria-label="발음 듣기">🔊</button><button class="btn primary" id="lpGo">${!last ? '다음 쌍 →' : pr.queue.length ? '문제 풀기 →' : '결과 보기 →'}</button></div>`;
+    const hear = () => say(p.xs.map(vocabSay).join('、'));
+    $('#prSay').onclick = hear; $$('.vexplay', box).forEach(b => b.onclick = () => say(p.xs[b.dataset.i].jp));
+    $('#lpGo').onclick = () => { pr.i++; redraw(); window.scrollTo(0, 0); };
+    if (pr.i) $('#prBack').onclick = () => { pr.i--; redraw(); };
+    $('#prSkip').onclick = () => { pr.i = pairs.length; redraw(); };
+    return;
+  }
+  const q = pr.queue[0];
+  if (!q) { // 끝
+    const mk = p => pr.more ? pairGrade(p.qs.map(q => pr.res[q.key])) : pairMark(p) || 'o', bad = pairs.filter(p => mk(p) !== 'o'), next = K && sets[n] ? n + 1 : 0, more = !K && pairsReady().length;
+    box.innerHTML = `<div class="card center"><div class="big-emoji">${bad.length ? '✨' : '🎉'}</div><h2>${pairs.length}쌍 중 ${pairs.length - bad.length}쌍 ○</h2><p class="muted">${bad.length ? (pr.more ? '' : '아래 쌍은 내일 "다시 볼 쌍"에 나와요') : '모두 구별했어요'}</p>
+      <div class="t-end">${next ? `<button class="btn wide primary" id="prNext">${next}세트 →</button>` : more ? `<button class="btn wide primary" id="prNext">다음 ${Math.min(more, PAIR_SET)}쌍 →</button>` : ''}<button class="btn wide" id="prMore">${bad.length ? `△ · ✕ ${bad.length}쌍 더 연습` : '한 번 더 연습'}</button><button class="btn wide" id="prSee">비교 다시 보기</button><button class="btn wide ${next || more ? '' : 'primary'}" id="prList">목록</button></div>
+      <p class="muted small">더 연습할 때는 결과가 바뀌지 않아요.</p></div>
+      ${bad.map(p => `<div class="card"><b class="pr-mark mk-${mk(p)}">${mk(p) === 'x' ? '✕ 틀렸어요' : '△ 애매했어요'}</b>${pairCard(p)}</div>`).join('')}`;
+    if ($('#prNext')) $('#prNext').onclick = () => { pr = null; if (next) go(`vocab/pairs/${K.id}/${next}`); else pairScreen('again', 1); };
+    $('#prMore').onclick = () => { startPairs(pr.id, bad.length ? bad : pairs, true); pairScreen(K ? K.id : 'again', n); };
+    $('#prSee').onclick = () => { pr.i = 0; redraw(); window.scrollTo(0, 0); };
+    $('#prList').onclick = () => { pr = null; go('vocab/pairs'); };
+    return;
+  }
+  const opts = pr.opts ??= shuffle([{ t: q.jp.w, i: q.i }, { t: q.no, i: 1 - q.i }]), pick = pr.pick, ok = pick?.i === q.i, first = !q.again, vague = pr.vague;
+  const gap = (html, b) => { const [end] = b.match(/^[。、.,?!？]*/); return `<span class="bq-keep"><span class="bq-gap">${pick ? html : ''}</span>${end}</span>`; }; // 바로 뒤의 마침표가 다음 줄로 떨어지지 않게
+  const long = opts.some(o => toSurface(o.t).length > 6), left = pr.queue.filter(x => !x.again).length;
+  box.innerHTML = `<div class="deck-top"><span>${first ? `문제 <b>${pr.total - left + 1}</b> / ${pr.total}` : '틀린 문제 다시'}</span></div>
+    <div class="progress"><div style="width:${(pr.total - left) / pr.total * 100}%"></div></div>
+    <p class="guide">빈칸에 들어갈 말을 고르세요.</p>
+    <div class="card bq ${pick ? 'done' : ''}"><div class="jp">${toRubyHTML(q.jp.a)}${gap(toRubyHTML(q.jp.w), q.jp.b)}${toRubyHTML(q.jp.b.replace(/^[。、.,?!？]*/, ''))}</div><div class="bq-ko">${escapeHTML(q.ko)}</div>
+      <div class="quiz-opts bq-opts ${long ? 'long' : ''}">${opts.map((o, i) => `<button class="btn ${pick ? (o.i === q.i ? 'right' : o === pick ? 'wrong' : 'off') : ''}" data-o="${i}" ${pick ? 'disabled' : ''}><span class="jp">${toRubyHTML(o.t)}</span>${pick ? `<small>${escapeHTML(q.p.xs[o.i].m)}</small>` : ''}</button>`).join('')}</div>
+      ${pick ? `<div class="bq-foot"><span class="grade ${ok ? 'ok' : 'ng'}" role="status">${ok ? '✅ 정답!' : '🔴 오답 <small>조금 뒤 다시</small>'}</span>${ok && first ? `<button class="btn mk-t ${vague ? 'on' : ''}" id="bqVague" aria-pressed="${vague}"><b>△</b> 애매해요</button>` : ''}</div>
+      ${ok && !vague ? '' : pairCard(q.p)}
+      <div class="bq-foot"><button class="btn icon" id="bqSay" aria-label="문장 듣기">🔊</button><button class="btn primary" id="bqGo">다음 →</button></div>` : ''}</div>`;
+  const note = (right, how) => {
+    pr.res[q.key] = how; if (pr.more) return;
+    (store.rev[dayKey()] ??= {})[q.key] = [Date.now(), right ? 1 : 0, how];
+    gradePair(q.p); save();
+  };
+  const hear = () => say(q.jp.a + q.jp.w + q.jp.b);
+  if (!pick) {
+    $$('[data-o]', box).forEach(b => b.onclick = () => {
+      pr.pick = opts[b.dataset.o]; pr.vague = false;
+      const right = pr.pick.i === q.i;
+      if (!pr.more) logDay(store.days, 'W-pair', q.p.xs[q.i].w, right ? 'ok' : 'ng');
+      note(right, right && first ? 0 : 1); // 틀렸다가 맞힌 문제는 틀린 것으로 남음
+      redraw(); hear();
+    });
+    return;
+  }
+  $('#bqSay').onclick = hear;
+  if ($('#bqVague')) $('#bqVague').onclick = () => { pr.vague = !vague; note(true, vague ? 0 : 2); redraw(); };
+  $('#bqGo').onclick = () => { pr.queue.shift(); if (!ok) pr.queue.splice(3, 0, { ...q, again: true }); pr.pick = pr.opts = null; pr.vague = false; redraw(); window.scrollTo(0, 0); };
+  $('#bqGo').focus({ preventScroll: true });
+  $('#bqGo').scrollIntoView({ block: 'nearest' });
+}
+
 // 자꾸 틀리는 말: ✕를 세 번 이상 누른 단어. 헷갈리는 말과 함께 보고, 하나를 2주 동안 쉬게 할 수 있음
 function hardScreen() {
   const list = hardWords(), pool = wordsWhere(e => isLearning(e) || isHard(e)), kanji = x => toSurface(x.w).match(/[一-鿿]/g) || [];
@@ -1747,12 +1863,13 @@ function wordListScreen(k) {
       ${markBarHTML(marks)}<div class="v-count">${markCount(marks)}</div>
       ${known ? `<p class="muted small">복습을 이어서 30일 간격까지 간 단어는 ${known}개예요.</p>` : ''}
       <button class="btn primary wide" id="wlGo">▶ ${next + 1}묶음 ${started ? '이어서 하기' : '시작하기'}</button>
-      ${hard ? `<div class="row wl-weak"><button class="btn" id="wlHard">△ · ✕만 모아 보기 <b>${hard}</b></button><button class="btn" id="wlWeak">📝 △ · ✕ 테스트 <b>${test}</b></button></div>` : ''}</div>
+      ${hard ? `<div class="row wl-weak"><button class="btn" id="wlHard">△ · ✕만 모아 보기 <b>${hard}</b></button><button class="btn" id="wlWeak">📝 △ · ✕ 테스트 <b>${test}</b></button></div>` : ''}
+      <button class="btn wide" id="wlPairs">🔀 헷갈리는 단어 연습</button></div>
     <div class="wl-grid">${groups.map((g, i) => { const ms = g.map(x => wmarkOf(x.w)), n = m => ms.filter(y => y === m).length;
       return `<button class="wl-tile ${n('') ? '' : 'full'}" data-g="${i + 1}" aria-label="${i + 1}묶음, 외움 ${n('o')}, 애매 ${n('t')}, 모름 ${n('x')}"><b>${i + 1}</b><small>${i * WL_SIZE + 1}~${i * WL_SIZE + g.length}</small>${markBarHTML(ms)}</button>`; }).join('')}</div>
     <p class="muted small">JLPT에는 공식 단어 목록이 없어서, 널리 쓰는 비공식 목록을 바탕으로 골랐어요. 예문은 레벨 1~3에서 배운 문법만 써요.</p>`);
   bindVocabTabs();
-  $('#wlGo').onclick = () => go(`vocab/${k}/${next + 1}`);
+  $('#wlGo').onclick = () => go(`vocab/${k}/${next + 1}`); $('#wlPairs').onclick = () => go('vocab/pairs');
   if ($('#wlHard')) { $('#wlHard').onclick = () => go(`vocab/${k}/hard`); $('#wlWeak').onclick = () => go('vocab/test/' + k); }
   $$('.wl-tile').forEach(b => b.onclick = () => go(`vocab/${k}/${b.dataset.g}`));
 }
@@ -2081,7 +2198,7 @@ function dayBoxHTML(key) {
   return `<div class="day-box"><b>${dayLabel(key)}</b>${s.hard ? ' <span class="wrong-badge">어려웠던 날</span>' : ''}
     <div class="small">공부한 문장 ${s.total} · 말한 문장 ${s.said}${s.said ? ` · 한 번에 OK ${s.clean}/${s.said}` : ''}${s.heard ? ` · 듣기만 ${s.heard}` : ''}${s.words ? ` · 단어 ${s.words}개` : ''}</div>
     <ul class="small">${Object.entries(day).sort((a, b) => order(a[0]) - order(b[0])).map(([lid, m]) => {
-      if (isWordDay(lid)) { const l = lessonOf(lid.slice(2)), es = Object.values(m), ng = es.filter(([n, ok]) => ok < n).length; return `<li>${l ? `${lessonLabel(l)} <span class="muted">${escapeHTML(l.pattern)}</span>` : lid === 'W-list' ? '오늘의 단어' : '단어 수업'} · 단어 ${es.length}개${ng ? ` <span class="ng-txt">(△✕ ${ng})</span>` : ''}</li>`; }
+      if (isWordDay(lid)) { const l = lessonOf(lid.slice(2)), es = Object.values(m), ng = es.filter(([n, ok]) => ok < n).length; return `<li>${l ? `${lessonLabel(l)} <span class="muted">${escapeHTML(l.pattern)}</span>` : ({ 'W-list': '오늘의 단어', 'W-pair': '헷갈리는 단어' })[lid] || '단어 수업'} · 단어 ${es.length}개${ng ? ` <span class="ng-txt">(△✕ ${ng})</span>` : ''}</li>`; }
       const x = dayStat({ [lid]: m }), l = lessonOf(lid), f = FORMS.find(f => 'F-' + f.id === lid);
       return `<li>${l ? `${lessonLabel(l)} <span class="muted">${escapeHTML(l.pattern)}</span>` : f ? `활용 연습 <span class="muted">${escapeHTML(f.title)}</span>` : '기타'} · ${x.total}문장${x.wrong ? ` <span class="ng-txt">(틀림 ${x.wrong})</span>` : ''}</li>`;
     }).join('')}</ul>
@@ -2704,7 +2821,7 @@ const drawSyncWarn = () => { if (syncOn() && $('#syncInfo')) $('#syncInfo').inne
 initSync({ store, save, fix: d => { fixSpelling(d); fixWords(d); }, onStatus: drawSyncWarn, onChanged: () => {
   fixVocab();
   // 통화·설정·복습·시험 중이거나 질문 창이 열려 있으면 화면을 다시 그리지 않음 (하던 일이 끊김)
-  if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|forms|vocab\/(n\d\/|today|test|hard))/.test(location.hash) || (vocabHide && location.hash === '#vocab/mine')) return;
+  if (document.querySelector('.listening, .modal') || settingsDraft || /^#(call\/|review|savedtest|test|leveltest|forms|vocab\/(n\d\/|today|test|hard|pairs\/))/.test(location.hash) || (vocabHide && location.hash === '#vocab/mine')) return;
   keepScroll(route);
 } });
 // 매일 자동 저장: 앱을 열 때(연동으로 합치기 전), 공부한 뒤 20초 후, 화면을 떠날 때
