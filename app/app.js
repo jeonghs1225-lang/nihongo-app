@@ -374,7 +374,7 @@ const cardNow = new Map(ALL.filter(l => !l.words).flatMap(l => { const it = less
 const cardJps = new Set([...cardNow].map(([id, s]) => lessonIdOfCard(id) + s.jp));
 const RESPELLED = { おもしろい: '面白[おもしろ]い', むずかしい: '難[むずか]しい', からい: '辛[から]い', ほしい: '欲[ほ]しい', いす: '椅子[いす]', すし: '寿司[すし]', となり: '隣[となり]', つくえ: '机[つくえ]', めがね: '眼鏡[めがね]', かぎ: '鍵[かぎ]', めがねをかける: '眼鏡[めがね]をかける' };
 function fixSpelling(d) {
-  const now = (lid, jp) => curByRead.get(lid)?.get(toReading(jp)) || jp;
+  const now = (lid, jp) => { const m = curByRead.get(lid); return m?.get(toReading(jp)) || m?.get(toReading(jp.replace('で、', 'の中[なか]で、'))) || jp; }; // 뒤쪽: 季節で、いつ → 季節の中で、いつ (45차)
   for (const [lid, m] of Object.entries(d.stats || {})) for (const jp of Object.keys(m)) {
     const to = now(lid, jp); if (to === jp) continue;
     const a = m[jp], b = m[to]; delete m[jp];
@@ -2154,7 +2154,7 @@ function reviewScreen(kind) {
 // store.calls: [{ id, topic, at, history: [{role, content}], log: [말풍선 데이터], cost, turns, mode, target, kind?, seed?, rp? }]
 // rp(롤플레잉): { id, step: 지금 순서, done: {순서: [해낸 목표 번호]}, fin: {순서: true}, start: 첫마디를 아직 못 받음, tips: 표현·팁 화면을 보는 중 }
 const TALKS = [
-  { kind: 'free', icon: '💬', t: '자유 대화', d: '일상, 여행, 음식, 취미 등 무엇이든. 첫 질문은 매번 달라져요.' },
+  { kind: 'free', icon: '💬', t: '자유 대화', d: '일상, 여행, 음식, 취미 등 무엇이든. ゆき의 첫 이야기는 매번 달라져요.' },
   { kind: 'news', icon: '📰', t: '요즘 이슈·뉴스', d: '최근 소식을 찾아서 쉬운 일본어로 들려주고 이야기해요.' },
 ];
 const SEEDS = ['오늘 하루', '주말 계획', '좋아하는 음식', '최근에 먹은 맛있는 것', '가 보고 싶은 여행지', '기억에 남는 여행', '취미', '요즘 보는 드라마나 영화', '좋아하는 음악', '날씨와 계절', '일이나 공부', '운동과 건강', '가족이나 친구', '요즘 사고 싶은 것', '쉬는 날을 보내는 방법'];
@@ -2200,7 +2200,7 @@ function callScreen(id) {
       <p class="muted small">최근 대화 ${CALL_KEEP}개까지 이 기기에 저장돼요. 저장만으로는 비용이 들지 않아요. <button class="btn ghost tiny" id="delAll">모두 지우기</button></p>` : ''}
     <h2>🎭 롤플레잉</h2><p class="muted">일본 여행에서 겪는 상황을 순서대로 연습해요. 순서마다 할 말을 다 하면 다음 순서로 넘어가요. 하던 상황을 누르면 이어서 해요.</p>
     <div class="rps">${ROLEPLAYS.map(r => `<button class="btn rp" data-rp="${r.id}"><b>${r.icon} ${escapeHTML(r.title)}${store.rpDone[r.id] ? ' <span class="rp-ok">✓</span>' : ''}</b>${rpProgress(r)}</button>`).join('')}</div>
-    <h2>💬 ゆき와 대화</h2><p class="muted">친구와 통화하듯 이야기해요. 궁금한 걸 물으면 쉬운 일본어로 답해 줘요. 문장이 안 떠오르면 아는 단어만 말해도 짐작해서 받아 주고, 온전한 문장을 글로 보여줘요.</p>
+    <h2>💬 ゆき와 대화</h2><p class="muted">친구와 통화하듯 이야기해요. 궁금한 걸 물으면서 이어 가면 돼요. 질문을 받고 싶으면 "질문해 줘"라고 말해 보세요. 문장이 안 떠오르면 아는 단어만 말해도 짐작해서 받아 주고, 온전한 문장을 글로 보여줘요.</p>
     <div class="topics">${TALKS.map(t => `<button class="btn topic" data-kind="${t.kind}"><b>${t.icon} ${t.t}</b><small>${t.d}${t.kind === 'news' && !S().webSearch ? ' (설정에서 웹 검색을 켜야 소식을 찾아요)' : ''}</small></button>`).join('')}</div>
     <div class="card small cost-card"><b>💰 이번 달 AI 비용</b> ${won(monthUsage().cost)}<div class="muted tinytext">${costNote}</div></div>`);
   const start = c => { store.calls = [c, ...store.calls].slice(0, CALL_KEEP); save(); go('call/' + c.id); };
@@ -2400,7 +2400,7 @@ function callRoom(conv) {
     if (d.reply_ja) { add({ t: 'ai', jp: d.reply_ja, ko: d.reply_ko || '', ...(src.length ? { src } : {}), ...(d.too_hard ? { hard: true } : {}) }); speakList.push(() => sayLong(d.reply_ja)); }
     if (d.correction && d.correction.right) add({ t: 'fix', wrong: d.correction.wrong || '', jp: d.correction.right, yomi: d.correction.yomi || '', text: d.correction.explain_ko || '', ...(d.correction.guess_ko ? { guess: d.correction.guess_ko } : {}), ...(mix ? { mix: true } : {}), ...(ko ? { ko: true } : {}) });
     save();
-    return { say: speakList, live: R && rpStepDone(R, rp) ? '' : '🎤를 눌러 대답하세요' };
+    return { say: speakList, live: R && rpStepDone(R, rp) ? '' : R ? '🎤를 눌러 대답하세요' : '🎤를 눌러 묻거나 이야기해 보세요' };
   }
   async function perform({ say: list, live: msg }) {
     setLive(msg);
