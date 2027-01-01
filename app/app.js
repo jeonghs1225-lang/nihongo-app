@@ -369,6 +369,9 @@ function vocabSrc(w, r, lid) {
 // 수업 문장의 표기가 바뀌면(いちばん → 一番) 예전 표기로 저장된 기록을 새 표기로 옮김. 소리가 같은 문장끼리 이음.
 // 동기화할 때는 합친 결과를 올리기 전에 부름 (안 그러면 예전 표기가 계속 되돌아옴)
 const curByRead = new Map(ALL.map(l => { const it = lessonItems(l); return [l.id, new Map([...it.ex, ...it.follow, ...it.drills, ...(TESTS[l.id] || []).flat().flatMap(x => linesOf(x).map(y => ({ jp: y[1] })))].map(x => [toReading(x.jp), x.jp]))]; }));
+// 복습 카드 id → 지금 그 자리의 문장 (단어 수업의 예전 카드는 그대로 둠)
+const cardNow = new Map(ALL.filter(l => !l.words).flatMap(l => { const it = lessonItems(l); return [['x', it.ex], ['f', it.follow], ['d', it.drills]].flatMap(([k, xs]) => xs.map((x, i) => [`${l.id}-${k}${i}`, x])); }));
+const cardJps = new Set([...cardNow].map(([id, s]) => lessonIdOfCard(id) + s.jp));
 const RESPELLED = { おもしろい: '面白[おもしろ]い', むずかしい: '難[むずか]しい', からい: '辛[から]い', ほしい: '欲[ほ]しい', いす: '椅子[いす]', すし: '寿司[すし]', となり: '隣[となり]', つくえ: '机[つくえ]', めがね: '眼鏡[めがね]', かぎ: '鍵[かぎ]', めがねをかける: '眼鏡[めがね]をかける' };
 function fixSpelling(d) {
   const now = (lid, jp) => curByRead.get(lid)?.get(toReading(jp)) || jp;
@@ -379,6 +382,12 @@ function fixSpelling(d) {
   }
   for (const lid of Object.keys(d.heard || {})) d.heard[lid] = [...new Set(d.heard[lid].map(jp => now(lid, jp)))];
   for (const c of d.cards || []) c.jp = now(lessonIdOfCard(c.id), c.jp);
+  // 수업에서 없어진 문장의 카드는 그 자리의 새 문장으로 바꿈 (44차). 같은 문장이 다른 자리에 남아 있어도 그 자리의 카드가 따로 있으면 바꿈
+  const own = new Set((d.cards || []).filter(c => cardNow.get(c.id)?.jp === c.jp).map(c => lessonIdOfCard(c.id) + c.jp));
+  for (const c of d.cards || []) {
+    const lid = lessonIdOfCard(c.id), s = cardNow.get(c.id);
+    if (s && s.jp !== c.jp && (own.has(lid + c.jp) || !cardJps.has(lid + c.jp))) Object.assign(c, { jp: s.jp, ko: s.ko, sp: s.sp || '', ctx: s.ctx || '', box: 0, due: Date.now() + 864e5, at: Date.now() });
+  }
   const words = new Set();
   d.vocab = (d.vocab || []).map(x => ({ ...x, w: RESPELLED[x.w] || x.w, srcs: x.srcs?.map(s => ({ ...s, jp: now(s.lid, s.jp || '') })) })).filter(x => !words.has(x.w) && words.add(x.w));
   const seen = new Set();
