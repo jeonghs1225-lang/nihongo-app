@@ -17,6 +17,7 @@ import { BLANKS, BLANK_SETS, KINDS, EASY } from './blanks.js';
 import { choicesFor, sameMean } from './choices.js';
 import { READS, fitsShape, readAs } from './readings.js';
 import { PAIR_KINDS, PAIR_SET } from './pairs.js';
+import { REVIEWS, blanksOf } from './reviews.js';
 import { addSwaps } from './why.js';
 import { initSync, syncNow, syncOn, syncStatus, scheduleSync, makeCode, normCode, hasAccount, CODE_MIN, SYNC_READY } from './sync.js';
 import { initBackup, scheduleBackup, backupNow, backupStatus, listBackups, loadBackup, canFolder, chooseFolder, allowFolder, forgetFolder, backupFile, readBackupFile, restore, countOf } from './backup.js';
@@ -33,7 +34,7 @@ const DEFAULT_SETTINGS = { apiKey: '', model: 'claude-opus-5-5', furigana: true,
 const store = (() => {
   let s;
   try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { s = {}; }
-  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.days ??= {}; s.marks ??= {}; s.wmarks ??= {}; s.pmarks ??= {}; s.rev = mergeRev(s.rev); s.rpDone ??= {}; s.rpCalls ??= {};
+  s.progress ??= {}; s.cards ??= []; s.usage ??= {}; s.stats ??= {}; s.heard ??= {}; s.drillPage ??= {}; s.saved ??= []; s.lastStep ??= {}; s.vocab ??= []; s.deleted ??= {}; s.ui ??= {}; s.calls ??= []; s.tests ??= {}; s.days ??= {}; s.marks ??= {}; s.wmarks ??= {}; s.pmarks ??= {}; s.gmarks ??= {}; s.rev = mergeRev(s.rev); s.rpDone ??= {}; s.rpCalls ??= {};
   // 16차까지 '이어서 하기'에 섞여 있던 롤플레잉을 버튼별로 하나씩 옮김 (가장 최근 것)
   for (const c of s.calls) if (c.rp) s.rpCalls[c.rp.id] ??= c;
   s.calls = s.calls.filter(c => !c.rp); s.deviceId ??= Math.random().toString(36).slice(2, 8);
@@ -150,12 +151,17 @@ function progressOf(l) {
   const heard = store.heard[l.id] || [];
   const okd = jp => statOf(l.id, jp).ok > 0;
   const exDone = it.ex.filter(x => heard.includes(x.jp) || okd(x.jp)).length;
+  if (l.review) { // 레벨 종합: 예문 듣기, 새 대화의 빈칸, 역할 말하기를 똑같이 셈 (51차)
+    const { fresh } = REVIEWS[l.id], gaps = fresh.flatMap(blanksOf), lines = fresh.flatMap(t => t.lines), b = gaps.filter(x => gmark(x.key) === 'o').length, c = lines.filter(x => gmark(sayKey(x)) === 'o').length;
+    return { exDone, exTotal: it.ex.length, b, bTotal: gaps.length, c, cTotal: lines.length, pct: (exDone / it.ex.length + b / gaps.length + c / lines.length) / 3 };
+  }
   const fDone = it.follow.filter(x => okd(x.jp)).length;
   const dDone = Math.min(DRILL_NEED, it.drills.filter(x => okd(x.jp)).length);
   const total = it.ex.length + it.follow.length + DRILL_NEED;
   return { exDone, exTotal: it.ex.length, fDone, fTotal: it.follow.length, dDone, pct: (exDone + fDone + dDone) / total };
 }
-function wrongItems(l) {
+function wrongItems(l) { // 레벨 종합에는 오답 노트 대신 점검표가 있음 (weakGrams)
+  if (l.review) return [];
   const it = lessonItems(l);
   return [...it.ex, ...it.follow, ...it.drills].filter(x => { const s = statOf(l.id, x.jp); return s.n > 0 && s.ok / s.n < WRONG_AT - 1e-9; });
 }
@@ -636,12 +642,12 @@ function homeScreen() {
       ${L.lessons.map((l, i) => {
         const isDone = store.progress[l.id]?.done;
         const pct = Math.round(progressOf(l).pct * 100);
-        const nWrong = l.words ? weakWords(l).length : wrongItems(l).length;
+        const nWrong = l.words ? weakWords(l).length : l.review ? weakGrams(l).length : wrongItems(l).length;
         const t = store.tests[l.id];
         return `<div class="lesson-item ${isDone ? 'done' : ''}" data-id="${l.id}">
           <span class="num">${i + 1}</span>
           <button class="txt"><b class="${l.words ? 'w-topic' : l.ex ? 'ex' : ''}">${l.ex && !l.words ? exHTML(l.ex) : escapeHTML(l.pattern)}${l.gram ? ` <span class="form-tag">레벨 ${l.gram} 문법</span>` : ''}${FORM_LINKS[l.id] ? ' <span class="form-tag">✏️ 활용 연습</span>' : ''}</b></button>
-          <span class="side">${nWrong || isDone || pct > 0 ? `<span class="chk">${l.words ? weakBadge(l) : nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : ''}</span>` : ''}
+          <span class="side">${nWrong || isDone || pct > 0 ? `<span class="chk">${l.words ? weakBadge(l) : l.review && nWrong ? `<span class="wrong-badge">약한 구문 ${nWrong}</span>` : nWrong ? `<span class="wrong-badge">오답 ${nWrong}</span>` : ''}${isDone ? '✓' : pct > 0 ? `${pct}%` : ''}</span>` : ''}
             <button class="btn test-btn" data-test="${l.id}" aria-label="${i + 1}과 테스트">📝 ${t ? `${t.ok}/${t.n}` : '테스트'}</button></span>
           <span class="sub">${l.words ? `<span class="w-list">${l.words.map(([w]) => `<span class="${wordState(w)}">${toRubyHTML(w)}</span>`).join('')}</span>` : `${l.ex ? `<span class="pat">${escapeHTML(l.pattern)}</span>` : ''}<small>${escapeHTML(l.ko)}</small>`}${markTag(l.id)}
             ${!isDone && pct > 0 ? `<span class="mini-bar"><span style="width:${pct}%"></span></span>` : ''}</span>
@@ -671,14 +677,15 @@ function homeScreen() {
 // ---------- 수업 ----------
 const STEPS = ['예문·분석', '따라 말하기', '바꿔 말하기', '오답 노트'];
 const WSTEPS = ['목록', '익히기', '뜻 고르기', '단어 고르기', '말하기']; // 단어 수업
-const stepsOf = l => (l.words ? WSTEPS : STEPS), stepName = (l, i) => stepsOf(l)[i];
+const RSTEPS = ['예문·분석', '대화 빈칸', '역할 말하기', '점검표']; // 레벨 종합
+const stepsOf = l => (l.words ? WSTEPS : l.review ? RSTEPS : STEPS), stepName = (l, i) => stepsOf(l)[i];
 
 function lessonProgressHTML(l) {
   const p = progressOf(l);
   const done = store.progress[l.id]?.done;
   return `<div class="progress"><div style="width:${Math.min(100, p.pct / DONE_AT * 100)}%" class="${done ? '' : 'partial'}"></div></div>
     <div class="small muted">${done ? '✅ 완료한 과예요' : `학습 ${Math.round(p.pct * 100)}%${l.words ? '' : ' · 80%를 넘으면 완료'}`}
-     · ${l.words ? `뜻 ${p.a}/${p.quiz} · 단어 ${p.b}/${p.quiz} · 말하기 ${p.c}/${p.total}` : `예문 듣기 ${p.exDone}/${p.exTotal} · 따라 말하기 ${p.fDone}/${p.fTotal} · 바꿔 말하기 ${p.dDone}/${DRILL_NEED}`}</div>`;
+     · ${l.words ? `뜻 ${p.a}/${p.quiz} · 단어 ${p.b}/${p.quiz} · 말하기 ${p.c}/${p.total}` : l.review ? `예문 듣기 ${p.exDone}/${p.exTotal} · 빈칸 ${p.b}/${p.bTotal} · 말하기 ${p.c}/${p.cTotal}` : `예문 듣기 ${p.exDone}/${p.exTotal} · 따라 말하기 ${p.fDone}/${p.fTotal} · 바꿔 말하기 ${p.dDone}/${DRILL_NEED}`}</div>`;
 }
 function updateLessonProgress(l) {
   const box = document.getElementById('lprog');
@@ -726,13 +733,14 @@ function lessonScreen(id, step) {
   const end = stepsOf(lesson).length - 1;
   step = Math.min(Math.max(step, 0), end);
   delete store.lastStep[id]; store.lastStep[id] = step; save(); // 마지막에 연 과가 맨 뒤에 오게 (홈의 "이어서 하기")
-  const nWrong = lesson.words ? 0 : wrongItems(lesson).length;
+  const boxed = lesson.words || (lesson.review && step > 0); // 한 문제씩 푸는 화면 (#wbox에 그림)
+  const nWrong = lesson.words ? 0 : lesson.review ? weakGrams(lesson).length : wrongItems(lesson).length;
   const stepper = `<div class="stepper wrap">${stepsOf(lesson).map((s, i) => `<button class="${i === step ? 'on' : ''}" data-step="${i}">${s}${i === 3 && nWrong ? ` (${nWrong})` : ''}</button>`).join('')}<button id="toTest">📝 테스트${store.tests[id] ? ` ${store.tests[id].ok}/${store.tests[id].n}` : ''}</button></div>`;
-  const quiz = lesson.words && step > 0 && step < end; // 익히기와 빈칸 문제: 떠 있는 질문 버튼이 "다음"을 가려서 아래 줄에 넣음
+  const quiz = boxed && step > 0; // 한 문제씩 푸는 화면: 떠 있는 질문 버튼이 "다음"을 가려서 아래 줄에 넣음
   const nav = `<div class="nav">
       ${step > 0 ? '<button class="btn ghost" id="prev">← 이전</button>' : '<span></span>'}
       ${quiz ? '<button class="btn ghost" id="koAsk" title="한국어로 질문">🇰🇷 질문</button>' : ''}
-      ${step < end ? `<button class="btn ${lesson.words && step ? '' : 'primary'}" id="next">${lesson.words ? stepName(lesson, step + 1) : '다음'} →</button>` : '<button class="btn primary" id="toHome">홈으로</button>'}
+      ${step < end ? `<button class="btn ${boxed && step ? '' : 'primary'}" id="next">${lesson.words || lesson.review ? stepName(lesson, step + 1) : '다음'} →</button>` : '<button class="btn primary" id="toHome">홈으로</button>'}
     </div>`;
   const fab = quiz ? '' : '<button class="fab" id="koAsk" title="한국어로 질문">🇰🇷<span>질문</span></button>';
   const testBtn = `<button class="btn wide" id="toTest2">📝 이 과 테스트 보기 (새 문제 ${TESTS[id][0].length}개씩 ${TESTS[id].length}세트)</button>`;
@@ -745,13 +753,18 @@ function lessonScreen(id, step) {
     $('#koAsk').onclick = () => koQuestionModal(lesson, null);
     bindMarkBox();
   };
-  if (lesson.words) {
+  if (boxed) {
     render(`<div class="lesson-head"><div class="lesson-hero slim">
-        <div class="small hero-label">${lessonLabel(lesson)} · 레벨 ${lesson.gram} 문법 <span id="heroMark">${markTag(id)}</span></div>
+        <div class="small hero-label">${lessonLabel(lesson)} · ${lesson.words ? `레벨 ${lesson.gram} 문법` : '레벨 마무리'} <span id="heroMark">${markTag(id)}</span></div>
         <h1>${escapeHTML(lesson.pattern)}${step ? '' : ` <small>${escapeHTML(lesson.ko)}</small>`}</h1></div>
       <div id="lprog" class="lprog" data-lid="${id}">${lessonProgressHTML(lesson)}</div></div>
-      ${stepper}<div id="wbox"></div>${step === end ? testBtn : ''}${step === 0 || step === end ? markBoxHTML(id) : ''}${nav}${fab}`);
-    bindFrame();
+      ${stepper}<div id="wbox"></div>${step === end ? testBtn + (lesson.review ? levelTestBtn(courseOf(lesson)) : '') : ''}${step === 0 || step === end ? markBoxHTML(id) : ''}${nav}${fab}`);
+    bindFrame(); bindLevelTestBtn();
+    if (lesson.review) {
+      for (const s of [rvb, rvs]) if (s?.queue && s.i >= s.queue.length) s.queue = null; // 끝 화면에서 나갔다가 다시 오면 목록부터
+      if (rvc && rvc.i >= rvc.queue.length) rvc = null;
+      return [null, talkStep, roleStep, checkStep][step](lesson);
+    }
     return [wordListStep, learnStep, l => blankStep(l, 'a'), l => blankStep(l, 'b'), fillStep][step](lesson);
   }
   const head = `<div class="lesson-head">
@@ -770,7 +783,7 @@ function lessonScreen(id, step) {
     const pastDialogs = lesson.review ? courseOf(lesson).lessons.filter(l => l !== lesson).flatMap(l => l.examples.filter(e => e.lines).map(e => ({ e, l }))) : [];
     body = `<div class="card words"><div class="small muted">이번 과의 한자 · 탭하면 발음, ☆는 단어장에 저장</div>
         <div class="chips">${lesson.kanji.map(([k, r, m]) => wordChip(k, m, { r, say: r.split('/')[0], cls: 'kanji' })).join('')}</div></div>
-      <p class="guide">📌에서 구문을 먼저 보고, 🔊를 누르면 발음과 함께 뜻이 나와요.<br>🗣 연습은 점수·기록 없이 몇 번이든, 🎤 채점은 진도와 오답 노트에 기록돼요.</p>
+      <p class="guide">📌에서 구문을 먼저 보고, 🔊를 누르면 발음과 함께 뜻이 나와요.<br>🗣 연습은 점수·기록 없이 몇 번이든, 🎤 채점은 진도${lesson.review ? '' : '와 오답 노트'}에 기록돼요.</p>
       ${lesson.examples.map(exampleBlock).join('')}
       <div class="card summary"><h3>📝 이번 과 핵심 정리</h3>
         ${lesson.points.map(([h, t], i) => pointHTML(h, t, POINT_EX[id]?.[i], i)).join('')}
@@ -1008,11 +1021,13 @@ function learnStep(l) {
     $('#lgAgain').onclick = () => { startLast(l, s.part); redraw(); scrollTo(0, 0); };
     return;
   }
-  if (!q) { // 한 묶음 끝
-    box.innerHTML = `${top('끝')}<div class="card center"><div class="big-emoji">${s.miss.length ? '👏' : '🎉'}</div><h2>${s.g + 1}묶음 끝!</h2><p class="muted">단어 ${s.xs.length}개를 익혔어요${next < 0 ? '<br>이제 문장으로 연습해요' : '<br>여기서 쉬었다가 다음에 이어서 해도 돼요'}</p>
-      <div class="row center"><button class="btn primary" id="lgNext">${nameOf(next)} →</button><button class="btn" id="lgAgain">이 묶음 다시</button></div></div>${missedWordsHTML(s.miss.map(x => [x, 'x']))}`;
+  if (!q) { // 한 묶음 끝: 다음 번호의 묶음으로(이미 익힌 묶음이어도), 마지막 묶음 뒤에는 안 익힌 묶음이나 전체 10개로 (51차)
+    const todo = i => s.all || !groupCards(l, l.groups[i]).every(x => knewWord(l, x)), undone = l.groups.findIndex(g => !groupDone(l, g));
+    const after = l.groups.findIndex((g, i) => i > s.g && todo(i)), to = after >= 0 ? after : undone >= 0 ? undone : end;
+    box.innerHTML = `${top('끝')}<div class="card center"><div class="big-emoji">${s.miss.length ? '👏' : '🎉'}</div><h2>${s.g + 1}묶음 끝!</h2><p class="muted">단어 ${s.xs.length}개를 익혔어요<br>여기서 쉬었다가 다음에 이어서 해도 돼요</p>
+      <div class="row center"><button class="btn primary" id="lgNext">${nameOf(to)} 풀기 →</button><button class="btn" id="lgAgain">이 묶음 다시</button></div></div>${missedWordsHTML(s.miss.map(x => [x, 'x']))}`;
     bindTop();
-    $('#lgNext').onclick = () => { if (next < 0) { s.g = null; return go(`lesson/${l.id}/2`); } startGroup(l, next); redraw(); };
+    $('#lgNext').onclick = () => { startGroup(l, to); redraw(); scrollTo(0, 0); };
     $('#lgAgain').onclick = () => { startGroup(l, s.g); redraw(); };
     return;
   }
@@ -1106,40 +1121,277 @@ function blankStep(l, k) {
 }
 
 // 말하기: 새 단어만 비워 둔 문장을 통째로 말하기
-let fill = null; // 하던 문장 { id, queue, i, ok, missed }
+// 채점하지 않고 넘어간 문장은 틀린 것으로 세지 않고 끝에서 다시 말할 수 있음. 앞 문장으로 돌아갈 수도 있음 (51차)
+let fill = null; // 하던 문장 { id, queue, i, res 문장 → 첫 시도의 결과 ok · ng (없으면 아직 안 말함) }
 function fillStep(l) {
-  const box = $('#wbox'), start = cards => { fill = { id: l.id, queue: shuffle(cards), i: 0, ok: 0, missed: [] }; };
+  const box = $('#wbox'), start = cards => { fill = { id: l.id, queue: shuffle(cards), i: 0, res: new Map() }; };
   if (fill?.id !== l.id || fill.i >= fill.queue.length) start(l.cards);
   const show = () => {
-    const f = fill, x = f.queue[f.i];
+    const f = fill, x = f.queue[f.i], n = f.queue.length, of = k => f.queue.filter(c => f.res.get(c) === k), ok = of('ok').length;
+    const back = () => { f.i--; show(); scrollTo(0, 0); };
     if (!x) {
-      box.innerHTML = `<div class="card center"><div class="big-emoji">${f.missed.length ? '✨' : '🎉'}</div><h2>${f.queue.length}문장 중 ${f.ok}개 OK</h2>
-        <div class="row center">${f.missed.length ? `<button class="btn primary" id="retry">틀린 ${f.missed.length}개만 다시</button>` : ''}<button class="btn" id="again">처음부터 다시</button></div></div>
-        ${missedHTML(f.missed.map(m => m.fill), null)}`;
-      bindMissed(f.missed.map(m => m.fill), () => l.id);
-      if (f.missed.length) $('#retry').onclick = () => { start(f.missed); show(); };
+      const missed = of('ng'), skipped = of(undefined);
+      box.innerHTML = `<div class="card center"><div class="big-emoji">${ok < n ? '✨' : '🎉'}</div><h2>${n}문장 중 ${ok}개 OK</h2>
+        ${skipped.length ? `<p class="muted">아직 말하지 않은 문장이 ${skipped.length}개 있어요</p>` : ''}
+        <div class="row center">${skipped.length ? `<button class="btn primary" id="fillSkipped">건너뛴 ${skipped.length}개 말하기</button>` : ''}${missed.length ? `<button class="btn ${skipped.length ? '' : 'primary'}" id="retry">틀린 ${missed.length}개만 다시</button>` : ''}<button class="btn" id="again">처음부터 다시</button></div>
+        <button class="btn ghost tiny" id="fillPrev">← 이전 문장</button></div>
+        ${missedHTML(missed.map(m => m.fill), null)}`;
+      bindMissed(missed.map(m => m.fill), () => l.id);
+      if (skipped.length) $('#fillSkipped').onclick = () => { f.queue = [...f.queue.filter(c => f.res.has(c)), ...skipped]; f.i = n - skipped.length; show(); };
+      if (missed.length) $('#retry').onclick = () => { start(missed); show(); };
       $('#again').onclick = () => { start(l.cards); show(); };
+      $('#fillPrev').onclick = back;
       return;
     }
-    const others = (x.fill.w || []).filter(([w]) => w !== x.w);
-    box.innerHTML = `<div class="deck-top"><span>${f.i + 1} / ${f.queue.length}</span><span>OK <b>${f.ok}</b></span></div>
+    const others = (x.fill.w || []).filter(([w]) => w !== x.w), was = f.res.get(x);
+    box.innerHTML = `<div class="deck-top"><span>${f.i + 1} / ${n}</span><span>OK <b id="fillOk">${ok}</b></span></div>
       <p class="guide">빈칸에 새 단어를 넣어서 문장 전체를 말해 보세요.</p>
       ${sentenceCard(x.fill.jp, x.fill.ko, { gap: x.gap, kind: 'drill', practice: false })}
-      <div id="revTip" class="muted small"></div>
+      <div id="revTip" class="muted small">${was ? `이미 말한 문장이에요 · ${was === 'ok' ? '✅ OK' : '🔴 다시 볼 문장'}` : ''}</div>
       ${others.length ? wordBank('그 밖의 단어', others) : ''}
-      <button class="btn primary wide" id="nextCard">${f.i + 1 < f.queue.length ? '다음 문장 →' : '결과 보기'}</button>`;
-    let graded = null; // 첫 시도만 점수에
+      <div class="bq-foot fill-foot"><button class="btn" id="fillPrev" ${f.i ? '' : 'disabled'}>← 이전 문장</button><button class="btn" id="fillNext"></button></div>`;
+    const button = () => { // 아직 안 말했으면 "건너뛰기"로 보여서, 잘못 눌러 지나가지 않게
+      const b = $('#fillNext'), said = f.res.has(x);
+      b.classList.toggle('primary', said); b.textContent = !said ? '건너뛰기 →' : f.i + 1 < n ? '다음 문장 →' : '결과 보기';
+    };
+    const grade = g => { if (!f.res.has(x)) f.res.set(x, g); $('#fillOk').textContent = of('ok').length; button(); }; // 첫 시도만 점수에
+    button();
+    if (was) revealCard($('.sentence', box));
     bindSentenceCards({ root: box, lid: l.id, onGraded: (card, r) => {
-      graded ??= r.grade;
+      if (!card.isConnected) { if (!f.res.has(x)) f.res.set(x, r.grade === 'ok' ? 'ok' : 'ng'); return; } // 말하던 중 다음 문장으로 감
+      grade(r.grade === 'ok' ? 'ok' : 'ng');
       if (r.grade !== 'ok') { say(x.fill.jp); $('#revTip').textContent = '👂 정답을 듣고 한 번 따라 말해 보세요.'; }
-      else $('#revTip').textContent = graded === 'ok' ? '' : '👍 이번엔 OK! (점수는 첫 시도 기준)';
+      else $('#revTip').textContent = f.res.get(x) === 'ok' ? '' : '👍 이번엔 OK! (점수는 첫 시도 기준)';
     } });
-    $('.reveal', box).addEventListener('click', () => { graded ??= 'ng'; });
+    $('.reveal', box)?.addEventListener('click', () => grade('ng'));
     $$('.words [data-say]', box).forEach(b => b.onclick = () => say(b.dataset.say)); bindWordChips(box, l.id);
-    $('#nextCard').onclick = () => { if (graded === 'ok') f.ok++; else f.missed.push(x); f.i++; show(); };
+    $('#fillPrev').onclick = back;
+    $('#fillNext').onclick = () => { f.i++; show(); scrollTo(0, 0); };
   };
   show();
 }
+
+// ---------- 레벨 종합: 대화 빈칸 · 역할 말하기 · 점검표 (51차) ----------
+// 대화와 빈칸은 reviews.js. 빈칸과 말한 줄의 가장 최근 결과를 store.gmarks[열쇠] = [o x, 때]에 적고, 진도와 점검표는 모두 이것으로 정함
+//   빈칸의 열쇠는 빈칸의 key, 말한 줄의 열쇠는 줄의 key + 's'. 한 번 도는 동안에는 첫 시도만 적음
+const gmark = k => store.gmarks[k]?.[0] || '', sayKey = x => x.key + 's';
+const setGmark = (l, k, ok) => { store.gmarks[k] = [ok ? 'o' : 'x', Date.now()]; save(); afterProgress(l.id); };
+const gapsOf = x => x.parts.filter(p => p.key);
+// 레벨의 과마다 구문 상태: 빈칸을 틀린 것이 있으면 ✕, 빈칸은 맞혔지만 그 줄을 말하지 못했으면 △, 새 대화의 빈칸을 다 맞혔으면 ○
+function gramStates(l) {
+  const { fresh, past } = REVIEWS[l.id];
+  return courseOf(l).lessons.filter(x => x !== l).map(lesson => {
+    const qs = [...fresh, ...past].flatMap(t => t.lines.flatMap(x => gapsOf(x).filter(b => b.lid === lesson.id).map(b => ({ t, x, b })))), own = qs.filter(q => fresh.includes(q.t));
+    const lines = list => [...new Map(list.map(q => [q.x.key, q])).values()], is = mk => q => gmark(sayKey(q.x)) === mk, done = own.filter(q => gmark(q.b.key) === 'o').length;
+    const miss = qs.filter(q => gmark(q.b.key) === 'x'), stuck = lines(qs.filter(is('x')));
+    return { lesson, qs, miss, stuck, done, n: own.length, said: lines(own.filter(is('o'))).length, sayN: lines(own).length, mk: miss.length ? 'x' : stuck.length ? 't' : done === own.length ? 'o' : '' };
+  });
+}
+const weakGrams = l => gramStates(l).filter(g => /[tx]/.test(g.mk));
+const gramName = id => `${lessonNum(lessonOf(id))}과 ${escapeHTML(lessonOf(id).pattern)}`;
+
+// 소리: 여러 줄을 차례로. 다른 소리를 내거나 화면을 떠나면 멈춤
+let rvPlay = 0;
+async function hearLines(t, lines) {
+  const no = ++rvPlay;
+  for (const x of lines) {
+    if (no !== rvPlay || !$('.rv-chat')) return;
+    markHeard(t.lid, x.jp); await say(x.jp);
+  }
+}
+// 대화 한 줄. open: 아직 비어 있는 빈칸들, now: 지금 고르는 빈칸, miss: 이번에 틀린 빈칸들
+function talkLine(x, { open = [], now = '', miss = [], tag = '' } = {}) {
+  const jp = x.parts.map(p => (!p.key ? toRubyHTML(p) : open.includes(p.key) ? `<span class="bq-gap ${p.key === now ? '' : 'later'}"></span>` : `<b class="core ${miss.includes(p.key) ? 'ng' : ''}">${toRubyHTML(p.w)}</b>`)).join('');
+  return `<div class="rv-b sp${x.sp}"><span class="sp sp-${x.sp}">${x.sp}</span><div><div class="jp">${jp}</div><div class="ko">${escapeHTML(x.ko)}${tag}</div></div>${open.length ? '' : `<button class="btn icon tiny rv-say" data-k="${x.key}" aria-label="듣기">🔊</button>`}</div>`;
+}
+const bindTalkSay = (box, t) => $$('.rv-say', box).forEach(b => b.onclick = () => hearLines(t, [t.lines.find(x => x.key === b.dataset.k)]));
+// 빈칸 하나: 보기 넷과 고른 뒤의 줄. st = { pick, opts }
+function blankBox(b, st) {
+  const opts = st.opts ??= shuffle([b.w, ...b.wrong]), ok = st.pick === b.w, len = Math.max(...opts.map(o => toSurface(o).length));
+  return `<div class="quiz-opts bq-opts ${len > 7 ? 'long' : ''}">${opts.map((o, i) => `<button class="btn ${st.pick ? (o === b.w ? 'right' : o === st.pick ? 'wrong' : 'off') : ''}" data-o="${i}" ${st.pick ? 'disabled' : ''}><span class="jp">${toRubyHTML(o)}</span></button>`).join('')}</div>
+    ${st.pick ? `<div class="bq-foot"><span class="grade ${ok ? 'ok' : 'ng'}" role="status">${ok ? '✅ 정답!' : '🔴 오답'} <small>${gramName(b.lid)}</small></span><button class="btn primary" id="rvGo">다음 →</button></div>
+      ${ok ? '' : '<button class="btn ghost tiny" id="rvWhy">🤔 왜 안 되는지 AI에게 묻기</button>'}` : ''}`;
+}
+function bindBlank(box, l, q, st, { onPick, next }) {
+  $$('[data-o]', box).forEach(el => el.onclick = () => {
+    st.pick = st.opts[el.dataset.o];
+    const ok = st.pick === q.b.w;
+    logDay(store.days, q.t.lid, q.x.jp, ok ? 'ok' : 'ng'); setGmark(l, q.b.key, ok); onPick(ok);
+  });
+  if (!st.pick) return;
+  $('#rvGo').onclick = next;
+  if ($('#rvWhy')) $('#rvWhy').onclick = () => koQuestionModal(lessonOf(q.b.lid), q.x.jp, `빈칸에 「${toSurface(st.pick)}」를 넣으면 왜 안 돼요? 정답 「${toSurface(q.b.w)}」와 뭐가 달라요?`);
+  $('#rvGo').focus({ preventScroll: true }); $('#rvGo').scrollIntoView({ block: 'nearest' });
+}
+// 내 차례 한 줄: 한국어를 보고 말하기. res: 줄의 key → { ok 첫 시도의 결과, r 마지막 채점, tip }
+function turnBox(x, got) {
+  return `<div class="rv-b me now"><span class="sp sp-${x.sp}">${x.sp}</span><div><small class="rv-turn">내 차례</small><div class="rv-cue">${escapeHTML(x.ko)}</div>${got ? `<div class="jp">${talkJp(x)}</div>` : ''}<div class="result">${got?.r ? resultHTML(got.r) : ''}</div>${got?.tip ? `<div class="muted small">${got.tip}</div>` : ''}</div></div>
+    <div class="bq-foot rv-mic"><button class="btn mic ${got ? '' : 'primary'}" id="rvMic">🎤 ${got ? '다시 말하기' : '말하기'}</button>${got ? '<button class="btn icon" id="rvSay" aria-label="정답 듣기">🔊</button>' : '<button class="btn" id="rvShow">정답 보기</button>'}</div>`;
+}
+const talkJp = x => coreHTML(x.jp, { toSurface, toRubyHTML }) || toRubyHTML(x.jp);
+function bindTurn(box, l, q, res, redraw) {
+  const { t, x } = q, got = res.get(x.key), mic = $('#rvMic');
+  const first = ok => { if (!res.has(x.key)) { res.set(x.key, { ok }); setGmark(l, sayKey(x), ok); } return res.get(x.key); };
+  const again = () => { redraw(); if ($('#rvMic')) $('#rvMic').dataset.doneAt = Date.now(); }; // 끝내기를 누르려던 손이 다시 녹음을 켜지 않게
+  mic.onclick = async () => {
+    rvPlay++; stopSpeaking();
+    const r = await attempt(x.jp, mic, $('.result', box), { alts: true, ko: x.ko });
+    if (!r || !mic.isConnected) return; // 말하던 중 다른 줄로 감
+    record(t.lid, x.jp, r.grade);
+    const had = res.has(x.key), e = first(r.grade === 'ok');
+    e.r = r; e.tip = r.grade !== 'ok' ? '👂 정답을 듣고 다시 말해 보세요.' : had && !e.ok ? '👍 이번엔 OK! (결과는 첫 시도 기준)' : '';
+    again(); if (r.grade !== 'ok') hearLines(t, [x]);
+  };
+  if ($('#rvShow')) $('#rvShow').onclick = () => { first(false).tip = '정답을 봤어요. 듣고 따라 말해 보세요.'; redraw(); hearLines(t, [x]); };
+  if ($('#rvSay')) $('#rvSay').onclick = () => hearLines(t, [x]);
+  const ask = $('.why-ask', box);
+  if (ask) ask.onclick = () => koQuestionModal(lessonOf(t.lid), x.jp, `한국어 문제는 "${x.ko}"인데, 제 답은 「${got.r.heard}」예요. 제 답도 맞는 표현인가요? 정답과 뭐가 달라요?`);
+}
+const rvTop = (left, list = '목록') => `<div class="deck-top"><span>${left}</span><button class="btn ghost tiny" id="lgList">${list}</button></div>`;
+const pastCard = (n, done, what) => `<div class="card rv-past"><b>📚 지난 과 대화로 더 하기</b><div class="muted small">이 레벨의 지난 과에 나온 짧은 대화 ${n}편이에요. ${what} ${done}/${n}</div><button class="btn wide" id="rvPast">${!done ? '시작' : done < n ? '이어서 하기' : '처음부터 다시'} →</button></div>`;
+
+// ① 대화 빈칸: 한 줄씩 나오고, 빈칸이 있는 줄에서 골라야 다음 줄이 나옴
+let rvb = null; // { id, queue 대화들, past 지난 과 대화인지, i, n 지금 줄, k 그 줄의 몇 번째 빈칸, pick, opts, miss 이번에 틀린 빈칸, all 이번에 푼 빈칸 수 }
+function talkStep(l) {
+  const box = $('#wbox'), { fresh, past } = REVIEWS[l.id], redraw = () => talkStep(l), ok = t => blanksOf(t).filter(b => gmark(b.key) === 'o').length, seen = t => blanksOf(t).every(b => gmark(b.key));
+  if (rvb?.id !== l.id) rvb = { id: l.id, queue: null };
+  const s = rvb;
+  // 다음 빈칸이 있는 줄까지. 빈칸이 없는 줄은 소리로 들려주고 지나감
+  const move = from => { const t = s.queue[s.i]; let n = from; while (n < t.lines.length && !gapsOf(t.lines[n]).length) n++; Object.assign(s, { n, k: 0, pick: null, opts: null }); redraw(); hearLines(t, t.lines.slice(from, n)); };
+  const open = i => { s.i = i; if (i < s.queue.length) { s.miss = s.miss.filter(k => !blanksOf(s.queue[i]).some(b => b.key === k)); move(0); } else redraw(); scrollTo(0, 0); };
+  const start = (queue, i, isPast) => { Object.assign(s, { queue, past: isPast, miss: [], from: i }); open(i); };
+  const startPast = () => { const left = past.filter(t => ok(t) < blanksOf(t).length); start(left.length ? left : past, 0, true); };
+  const toList = () => { rvPlay++; stopSpeaking(); s.queue = null; redraw(); scrollTo(0, 0); };
+  if (!s.queue) {
+    const next = fresh.findIndex(t => !seen(t)), done = fresh.filter(seen).length;
+    box.innerHTML = `<p class="guide">대화를 한 줄씩 보면서 빈칸에 들어갈 말을 고르세요. 이 레벨의 모든 구문이 나와요.</p>
+      ${fresh.map((t, i) => `<button class="card lg rv-item ${seen(t) ? 'done' : ''}" data-t="${i}"><b>${i + 1}</b><span>${escapeHTML(t.lines[0].ko)}</span><small>${seen(t) ? `✓ ${ok(t)}/${blanksOf(t).length}` : `빈칸 ${blanksOf(t).length}개 ›`}</small></button>`).join('')}
+      <button class="btn primary wide" id="rvStart">${next < 0 ? `다음 단계: ${stepName(l, 2)}` : `대화 ${next + 1} ${done ? '이어서 하기' : '시작'}`} →</button>
+      ${pastCard(past.length, past.filter(t => ok(t) === blanksOf(t).length).length, '맞힌 대화')}`;
+    $$('[data-t]', box).forEach(b => b.onclick = () => start(fresh, Number(b.dataset.t), false));
+    $('#rvStart').onclick = () => (next < 0 ? go(`lesson/${l.id}/2`) : start(fresh, next, false));
+    $('#rvPast').onclick = startPast;
+    return;
+  }
+  const t = s.queue[s.i], name = s.past ? '지난 과 대화' : '대화';
+  if (!t) { // 모두 끝
+    const all = s.queue.slice(s.from).flatMap(blanksOf), weak = [...new Set(all.filter(b => s.miss.includes(b.key)).map(b => b.lid))];
+    box.innerHTML = `${rvTop('<b>끝</b>')}<div class="card center"><div class="big-emoji">${weak.length ? '👏' : '🎉'}</div><h2>${s.past ? '지난 과 대화' : '새 대화'} 끝!</h2><p class="muted">빈칸 ${all.length}개 중 ${all.length - s.miss.length}개를 맞혔어요</p>
+      ${weak.length ? `<div class="rv-weak">${weak.map(id => `<span class="mk-x">✕ ${gramName(id)}</span>`).join('')}</div><p class="muted small">점검표에서 이 구문만 다시 풀 수 있어요.</p>` : ''}
+      <div class="row center"><button class="btn primary" id="rvNext">다음 단계: ${stepName(l, 2)} →</button>${s.past ? '' : '<button class="btn" id="rvPast">지난 과 대화로 더 하기</button>'}</div></div>`;
+    $('#lgList').onclick = toList; $('#rvNext').onclick = () => { s.queue = null; go(`lesson/${l.id}/2`); };
+    if ($('#rvPast')) $('#rvPast').onclick = startPast;
+    return;
+  }
+  const end = s.n >= t.lines.length, x = t.lines[s.n], gaps = end ? [] : gapsOf(x), b = gaps[s.k], mine = blanksOf(t), wrong = mine.filter(v => s.miss.includes(v.key)), steps = mine.length, doneN = mine.findIndex(v => v === b);
+  const empty = gaps.slice(s.pick ? s.k + 1 : s.k).map(g => g.key);
+  box.innerHTML = `${rvTop(`<b>${name} ${s.i + 1}</b> / ${s.queue.length}${s.past ? ` · ${gramName(t.lid)}` : ''}`)}<div class="progress"><div style="width:${(end ? steps : doneN + (s.pick ? 1 : 0)) / steps * 100}%"></div></div>
+    <div class="rv-chat">${t.lines.slice(0, s.n + 1).map((y, i) => talkLine(y, { open: i === s.n ? empty : [], now: b?.key, miss: s.miss })).join('')}</div>
+    ${end ? `<div class="card rv-end"><span class="grade ${wrong.length ? 'ng' : 'ok'}" role="status">${wrong.length ? `빈칸 ${steps}개 중 ${steps - wrong.length}개 정답` : '✅ 빈칸을 다 맞혔어요!'}</span>${wrong.length ? `<div class="rv-weak">${[...new Set(wrong.map(v => v.lid))].map(id => `<span class="mk-x">✕ ${gramName(id)}</span>`).join('')}</div>` : ''}
+        <div class="bq-foot"><button class="btn" id="rvAll">🔊 전체 듣기</button><button class="btn" id="rvAgain">다시</button><button class="btn primary" id="rvNext">${s.i + 1 < s.queue.length ? '다음 대화' : '결과 보기'} →</button></div></div>`
+      : `<div class="rv-ask">${blankBox(b, s)}</div>`}`;
+  bindTalkSay(box, t); $('#lgList').onclick = toList;
+  if (end) {
+    $('#rvAll').onclick = () => hearLines(t, t.lines); $('#rvAgain').onclick = () => open(s.i); $('#rvNext').onclick = () => open(s.i + 1);
+    return $('.rv-end', box).scrollIntoView({ block: 'nearest' });
+  }
+  bindBlank(box, l, { t, x, b }, s, {
+    onPick: right => { if (!right) s.miss.push(b.key); redraw(); if (s.k + 1 >= gaps.length) hearLines(t, [x]); },
+    next: () => { if (s.k + 1 < gaps.length) { Object.assign(s, { k: s.k + 1, pick: null, opts: null }); return redraw(); } move(s.n + 1); },
+  });
+  if (!s.pick) $('.rv-ask', box).scrollIntoView({ block: 'nearest' });
+}
+
+// ② 역할 말하기: 상대의 말은 소리로 나오고, 내 차례는 한국어만 보고 말함. 한 줄마다 채점
+let rvs = null; // { id, queue [{ t, sp }], past, i, n 지금 내 줄, res 이번에 말한 줄 }
+const rolesOf = ts => ts.flatMap(t => [...new Set(t.lines.map(x => x.sp))].sort().map(sp => ({ t, sp, lines: t.lines.filter(x => x.sp === sp) })));
+function roleStep(l) {
+  const box = $('#wbox'), R = REVIEWS[l.id], fresh = rolesOf(R.fresh), past = rolesOf(R.past), redraw = () => roleStep(l);
+  const all = (r, f) => r.lines.every(x => f(gmark(sayKey(x)))), ok = r => all(r, m => m === 'o'), seen = r => all(r, Boolean);
+  if (rvs?.id !== l.id) rvs = { id: l.id, queue: null };
+  const s = rvs;
+  // 내 줄 차례로. 그 사이의 상대 말은 소리로 들려줌
+  const move = from => { const { t, sp } = s.queue[s.i]; let n = from; while (n < t.lines.length && t.lines[n].sp !== sp) n++; s.n = n; redraw(); hearLines(t, t.lines.slice(from, n)); };
+  const open = i => { s.i = i; if (s.queue[i]) { s.queue[i].lines.forEach(x => s.res.delete(x.key)); move(0); } else redraw(); scrollTo(0, 0); };
+  const start = (queue, i, isPast) => { Object.assign(s, { queue, past: isPast, res: new Map(), from: i }); open(i); };
+  const startPast = () => { const left = past.filter(r => !ok(r)); start(left.length ? left : past, 0, true); };
+  const toList = () => { rvPlay++; stopSpeaking(); stopListening(); s.queue = null; redraw(); scrollTo(0, 0); };
+  if (!s.queue) {
+    const next = fresh.findIndex(r => !seen(r));
+    box.innerHTML = `<p class="guide">한 사람을 맡아서 대화해요. 상대의 말을 듣고, 내 차례에는 한국어를 보고 일본어로 말하세요.</p>
+      ${R.fresh.map((t, i) => `<div class="card lg rv-item"><b>${i + 1}</b><span>${escapeHTML(t.lines[0].ko)}</span><span class="rv-roles">${fresh.map((r, k) => (r.t !== t ? '' : `<button class="btn ${ok(r) ? 'mk-o' : seen(r) ? 'mk-t' : ''}" data-r="${k}" aria-label="대화 ${i + 1} ${r.sp} 역할${ok(r) ? ', 모두 OK' : seen(r) ? ', 다시 볼 줄 있음' : ''}">${r.sp}${ok(r) ? ' ✓' : seen(r) ? ' △' : ''}</button>`)).join('')}</span></div>`).join('')}
+      <button class="btn primary wide" id="rvStart">${next < 0 ? `다음 단계: ${stepName(l, 3)}` : `대화 ${R.fresh.indexOf(fresh[next].t) + 1} · ${fresh[next].sp} 역할 ${fresh.some(seen) ? '이어서 하기' : '시작'}`} →</button>
+      ${pastCard(past.length / 2, R.past.filter(t => t.lines.every(x => gmark(sayKey(x)) === 'o')).length, '모두 말한 대화')}`;
+    $$('[data-r]', box).forEach(b => b.onclick = () => start(fresh, Number(b.dataset.r), false));
+    $('#rvStart').onclick = () => (next < 0 ? go(`lesson/${l.id}/3`) : start(fresh, next, false));
+    $('#rvPast').onclick = startPast;
+    return;
+  }
+  const cur = s.queue[s.i], count = list => list.filter(x => s.res.get(x.key)?.ok).length;
+  if (!cur) { // 모두 끝
+    const lines = s.queue.slice(s.from).flatMap(r => r.lines), left = lines.filter(x => !s.res.has(x.key)).length, n = count(lines);
+    box.innerHTML = `${rvTop('<b>끝</b>')}<div class="card center"><div class="big-emoji">${n < lines.length ? '👏' : '🎉'}</div><h2>${s.past ? '지난 과 대화' : '역할 말하기'} 끝!</h2><p class="muted">${lines.length}줄 중 ${n}줄 OK${left ? ` · 건너뛴 줄 ${left}개` : ''}</p>
+      <div class="row center"><button class="btn primary" id="rvNext">다음 단계: ${stepName(l, 3)} →</button>${s.past ? '' : '<button class="btn" id="rvPast">지난 과 대화로 더 하기</button>'}</div></div>`;
+    $('#lgList').onclick = toList; $('#rvNext').onclick = () => { s.queue = null; go(`lesson/${l.id}/3`); };
+    if ($('#rvPast')) $('#rvPast').onclick = startPast;
+    return;
+  }
+  const { t, sp, lines } = cur, end = s.n >= t.lines.length, x = t.lines[s.n], got = end ? null : s.res.get(x.key), me = lines.indexOf(x), after = s.queue[s.i + 1];
+  const state = y => { const g = s.res.get(y.key); return y.sp !== sp ? '' : ` <span class="rv-me ${g ? (g.ok ? 'mk-o' : 'mk-x') : ''}">${g ? (g.ok ? '✅ 내가 말함' : '🔴 다시 볼 줄') : '건너뜀'}</span>`; };
+  const prevMine = t.lines.map((y, i) => (y.sp === sp && i < s.n ? i : -1)).filter(i => i >= 0).at(-1) ?? -1;
+  const back = () => { rvPlay++; stopSpeaking(); stopListening(); s.n = prevMine; redraw(); };
+  box.innerHTML = `${rvTop(`<b>${s.past ? '지난 과 대화' : '대화'} ${new Set(s.queue.slice(0, s.i + 1).map(r => r.t)).size}</b> / ${new Set(s.queue.map(r => r.t)).size} · ${sp} 역할`)}<div class="progress"><div style="width:${(end ? lines.length : me) / lines.length * 100}%"></div></div>
+    <div class="rv-chat">${t.lines.slice(0, s.n).map(y => talkLine(y, { tag: state(y) })).join('')}${end ? '' : turnBox(x, got)}</div>
+    ${end ? `<div class="card rv-end"><span class="grade ${count(lines) < lines.length ? 'close' : 'ok'}" role="status">${sp} 역할 ${lines.length}줄 중 ${count(lines)}줄 OK</span>
+        <div class="bq-foot"><button class="btn" id="rvAll">🔊 전체 듣기</button><button class="btn" id="rvAgain">다시</button><button class="btn primary" id="rvNext">${!after ? '결과 보기' : after.t === t ? `역할 바꾸기 (${after.sp})` : '다음 대화'} →</button></div>
+        <button class="btn ghost tiny" id="rvPrev">← 앞줄로</button></div>`
+      : `<div class="bq-foot rv-move"><button class="btn" id="rvPrev" ${prevMine < 0 ? 'disabled' : ''}>← 앞줄로</button><button class="btn ${got ? 'primary' : ''}" id="rvNext">${got ? '다음' : '건너뛰기'} →</button></div>`}`;
+  bindTalkSay(box, t); $('#lgList').onclick = toList; $('#rvPrev').onclick = back;
+  if (end) { $('#rvAll').onclick = () => hearLines(t, t.lines); $('#rvAgain').onclick = () => open(s.i); $('#rvNext').onclick = () => open(s.i + 1); }
+  else { bindTurn(box, l, { t, x }, s.res, redraw); $('#rvNext').onclick = () => { stopListening(); move(s.n + 1); }; }
+  $(end ? '.rv-end' : '.rv-move', box).scrollIntoView({ block: 'nearest' });
+}
+
+// ③ 점검표: 레벨의 과마다 ○△✕. △·✕인 구문만 다시 풀기 = 틀린 빈칸 + 같은 구문의 다른 빈칸 하나, 그다음 말하지 못한 줄
+let rvc = null; // { id, queue [{ t, x, b }] b가 없으면 말하기, i, pick, opts, res }
+function weakQueue(l) {
+  const ws = weakGrams(l), other = ws.filter(g => g.mk === 'x').flatMap(g => shuffle(g.qs.filter(q => !g.miss.includes(q))).sort((a, b) => Boolean(gmark(a.b.key)) - Boolean(gmark(b.b.key))).slice(0, 1));
+  return [...shuffle([...ws.flatMap(g => g.miss), ...other]), ...new Map(ws.flatMap(g => g.stuck).map(({ t, x }) => [x.key, { t, x }])).values()];
+}
+function checkStep(l) {
+  const box = $('#wbox'), redraw = () => checkStep(l), start = () => { rvc = { id: l.id, queue: weakQueue(l), i: 0, pick: null, opts: null, res: new Map(), ok: 0 }; redraw(); scrollTo(0, 0); hearCtx(); };
+  const hearCtx = () => { const q = rvc.queue[rvc.i], y = q && q.t.lines[q.t.lines.indexOf(q.x) - 1]; if (y) hearLines(q.t, [y]); };
+  const quit = () => { rvPlay++; stopSpeaking(); stopListening(); rvc = null; lessonScreen(l.id, 3); scrollTo(0, 0); };
+  if (rvc?.id === l.id) {
+    const s = rvc, q = s.queue[s.i], n = s.queue.length;
+    if (!q) {
+      const left = weakGrams(l).length, right = s.ok + [...s.res.values()].filter(v => v.ok).length;
+      box.innerHTML = `${rvTop('<b>다시 풀기 끝</b>', '점검표')}<div class="card center"><div class="big-emoji">${left ? '👏' : '🎉'}</div><h2>${n}개 중 ${right}개 정답</h2><p class="muted">${left ? `아직 △·✕인 구문이 ${left}개 있어요` : '△·✕인 구문이 없어요!'}</p>
+        <div class="row center"><button class="btn primary" id="rvNext">점검표 보기</button>${left ? '<button class="btn" id="rvAgain">남은 구문 다시 풀기</button>' : ''}</div></div>`;
+      $('#lgList').onclick = $('#rvNext').onclick = quit; if (left) $('#rvAgain').onclick = start;
+      return;
+    }
+    const { t, x, b } = q, before = t.lines[t.lines.indexOf(x) - 1], got = s.res.get(x.key), next = () => { stopListening(); Object.assign(s, { i: s.i + 1, pick: null, opts: null }); redraw(); scrollTo(0, 0); hearCtx(); };
+    box.innerHTML = `${rvTop(`<b>${b ? '빈칸' : '말하기'}</b> ${s.i + 1} / ${n}`, '그만하기')}<div class="progress"><div style="width:${(s.i + (s.pick || got && !b ? 1 : 0)) / n * 100}%"></div></div>
+      <div class="rv-chat">${before ? talkLine(before) : ''}${b ? talkLine(x, { open: s.pick ? [] : [b.key], now: b.key, miss: s.pick && s.pick !== b.w ? [b.key] : [] }) : turnBox(x, got)}</div>
+      ${b ? `<div class="rv-ask">${blankBox(b, s)}</div>` : `<div class="bq-foot rv-move"><button class="btn ${got ? 'primary' : ''}" id="rvNext">${got ? '다음' : '건너뛰기'} →</button></div>`}`;
+    bindTalkSay(box, t); $('#lgList').onclick = quit;
+    if (b) bindBlank(box, l, q, s, { onPick: ok => { if (ok) s.ok++; redraw(); hearLines(t, [x]); }, next });
+    else { bindTurn(box, l, q, s.res, redraw); $('#rvNext').onclick = next; }
+    return;
+  }
+  const gs = gramStates(l), weak = gs.filter(g => /[tx]/.test(g.mk)), none = gs.every(g => !g.mk && !g.done), cnt = mk => gs.filter(g => g.mk === mk).length;
+  const mark = { o: '○', t: '△', x: '✕', '': '–' };
+  box.innerHTML = `<div class="v-count"><span class="mk-o">○ ${cnt('o')}</span> <span class="mk-t">△ ${cnt('t')}</span> <span class="mk-x">✕ ${cnt('x')}</span> <span class="muted">아직 ${cnt('')}</span></div>
+    <p class="guide">이 레벨에서 배운 구문이에요. 빈칸에서 틀리면 <b class="mk-x">✕</b>, 빈칸은 맞혔지만 말하기에서 틀리면 <b class="mk-t">△</b>, 다 맞히면 <b class="mk-o">○</b>예요. 누르면 그 과로 가요.</p>
+    ${weak.length ? `<button class="btn primary wide" id="rvWeak">△·✕ 구문만 다시 풀기 (${weak.length}개) →</button>` : none ? '<button class="btn primary wide" id="rvFirst">대화 빈칸부터 풀기 →</button>' : ''}
+    <div class="rv-rows">${gs.map(g => { const bad = [...new Map([...g.miss, ...g.stuck].map(q => [q.x.key, q.x])).values()].slice(0, 2);
+      return `<button class="card rv-row ${g.mk ? 'mk-' + g.mk : ''}" data-l="${g.lesson.id}"><span class="num">${lessonNum(g.lesson)}</span><span class="rv-g"><b>${escapeHTML(g.lesson.pattern)}</b><small>${escapeHTML(g.lesson.ko)}</small>${bad.map(x => `<span class="rv-bad jp">${talkLineJp(x, g.lesson.id)}</span>`).join('')}<small class="rv-n">빈칸 ${g.done}/${g.n} · 말하기 ${g.said}/${g.sayN}</small></span><b class="rv-mk" aria-label="${{ o: '잘함', t: '말하기에서 틀림', x: '빈칸에서 틀림', '': '아직' }[g.mk]}">${mark[g.mk]}</b></button>`; }).join('')}</div>`;
+  if ($('#rvWeak')) $('#rvWeak').onclick = start;
+  if ($('#rvFirst')) $('#rvFirst').onclick = () => go(`lesson/${l.id}/1`);
+  $$('[data-l]', box).forEach(b => b.onclick = () => go(`lesson/${b.dataset.l}/0`));
+}
+const talkLineJp = (x, lid) => x.parts.map(p => (!p.key ? toRubyHTML(p) : p.lid === lid ? `<b>${toRubyHTML(p.w)}</b>` : toRubyHTML(p.w))).join('');
 
 // ---------- 모은 문장 화면 ----------
 let savedQuiz = true; // true: 한국어만 보고 일본어로 말하기 (기본)
@@ -2148,6 +2400,7 @@ function addCards(lesson) {
   const it = lessonItems(lesson);
   const add = (cid, s) => { if (!have.has(cid)) store.cards.push({ id: cid, jp: s.jp, ko: s.ko, sp: s.sp || '', ctx: s.ctx || '', box: 0, due: Date.now() + DAY }); };
   it.ex.forEach((s, i) => add(`${lesson.id}-x${i}`, s));
+  if (lesson.review) return; // 따라 말하기·바꿔 말하기 탭이 없어졌으니 새로 등록하지 않음. 이미 있는 카드는 그대로 (51차)
   it.follow.forEach((s, i) => add(`${lesson.id}-f${i}`, s));
   it.drills.forEach((s, i) => add(`${lesson.id}-d${i}`, s));
 }
@@ -2856,7 +3109,7 @@ function settingsScreen() {
   $('#reset').onclick = async () => {
     if (confirm('진도, 복습 카드, 오답 기록, 날짜별 기록, 어려운 수업 표시를 모두 지울까요?\n(지우기 전 상태는 "매일 자동 저장"에 남아요)')) {
       await backupNow();
-      store.progress = {}; store.cards = []; store.stats = {}; store.heard = {}; store.drillPage = {}; store.tests = {}; store.days = {}; store.marks = {}; store.rev = {}; save(); go('');
+      store.progress = {}; store.cards = []; store.stats = {}; store.heard = {}; store.drillPage = {}; store.tests = {}; store.days = {}; store.marks = {}; store.gmarks = {}; store.rev = {}; save(); go('');
     }
   };
 }

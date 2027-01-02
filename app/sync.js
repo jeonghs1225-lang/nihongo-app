@@ -8,7 +8,7 @@ import { mergeDays, mergeRev, hashOf } from './days.js';
 
 const DB = 'https://learn-nihongo-c5ff4-default-rtdb.asia-southeast1.firebasedatabase.app'; // Realtime Database 주소 (비밀이 아님. 읽고 쓰려면 연동 코드가 있어야 함). 비어 있으면 연동 기능이 꺼짐
 const APP = 'nihongo';              // 같은 코드를 다른 앱에서도 쓸 수 있게 앱마다 따로 저장
-const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests', 'days', 'marks', 'wmarks', 'pmarks', 'rev'];
+const KEYS = ['progress', 'cards', 'stats', 'heard', 'saved', 'vocab', 'deleted', 'usage', 'tests', 'days', 'marks', 'wmarks', 'pmarks', 'gmarks', 'rev'];
 export const CODE_MIN = 12;
 export const SYNC_READY = !!DB;
 
@@ -120,9 +120,9 @@ export function merge(a, b) {
   o.vocab = list(a.vocab, b.vocab, x => x.w, 'v:');
   o.tests = { ...b.tests }; // 과 테스트 점수는 최근 것
   for (const [k, t] of Object.entries(a.tests || {})) if (!(o.tests[k]?.at > t.at)) o.tests[k] = t;
-  // 어려운 과 표시와 단어의 ○△✕, 헷갈리는 쌍의 결과는 나중에 누른 쪽. 누른 때가 같으면 다음에 볼 날이 있는 쪽, 그중 이른 쪽 (두 기기가 서로 되돌리지 않게)
+  // 어려운 과 표시와 단어의 ○△✕, 헷갈리는 쌍과 레벨 종합의 결과는 나중에 누른 쪽. 누른 때가 같으면 다음에 볼 날이 있는 쪽, 그중 이른 쪽 (두 기기가 서로 되돌리지 않게)
   const keep = (p, m) => p && (p[1] > m[1] || (p[1] === m[1] && (p.length > m.length || (p.length === m.length && p[3] < m[3]))));
-  for (const key of ['marks', 'wmarks', 'pmarks']) {
+  for (const key of ['marks', 'wmarks', 'pmarks', 'gmarks']) {
     o[key] = { ...b[key] };
     for (const [k, m] of Object.entries(a[key] || {})) if (!keep(o[key][k], m)) o[key][k] = m;
   }
