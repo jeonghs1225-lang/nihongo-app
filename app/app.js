@@ -14,7 +14,7 @@ import { judge, ALT_TEXTS } from './answers.js';
 import { INTERVALS, dayStart, isNew, isKnown, isLearning, isDue, isHard, isResting, nextMark, pickMark, knowMark, restMark, fixMarks } from './wordmarks.js';
 import { splitWord } from './gap.js';
 import { BLANKS, BLANK_SETS, KINDS, EASY } from './blanks.js';
-import { choicesFor } from './choices.js';
+import { choicesFor, sameMean } from './choices.js';
 import { READS, fitsShape, readAs } from './readings.js';
 import { PAIR_KINDS, PAIR_SET } from './pairs.js';
 import { addSwaps } from './why.js';
@@ -905,24 +905,30 @@ function runDeck(box, d, opts) {
 // 한 번에 ○가 아니었던 단어 (끝난 화면)
 const missedWordsHTML = xs => xs.length ? `<div class="card"><b>다시 볼 단어 ${xs.length}개</b>${xs.map(([x, mk]) => `<div class="w-miss mk-${mk}"><b>${VMARKS[mk][0]}</b><span>${vocabWordHTML(x)}</span><span>${escapeHTML(x.m)}</span></div>`).join('')}</div>` : '';
 
-// 익히기: 새 단어를 3~4개씩 묶어서(lessons-plus.js의 g 줄) 한자 → 발음 → 뜻과 예문으로 보고, 바로 쉬운 문제로 확인. 다음 묶음에서는 앞에서 익힌 단어도 섞어 물음
+// 익히기: 새 단어를 3~4개씩 묶어서(lessons-plus.js의 g 줄) 한자 → 발음 → 뜻과 예문으로 보고, 바로 쉬운 문제로 확인. 묶음에서는 그 묶음의 단어만 묻고, 세 묶음 뒤에 10개를 모아서 뜻 · 발음 · 단어 고르기 (50차)
 // 문제(t): m 단어 → 뜻 · r 문장의 밑줄 친 단어 → 발음 · w 뜻 → 단어 · s 뜻 → 발음 (49차). r과 s는 한자가 있는 단어만
-// 목록에서 ○를 누른 단어는 건너뜀. 방금 본 것을 맞힌 것이라 ○△✕는 바꾸지 않음
+// 목록에서 ○를 누른 단어는 묶음에서 건너뜀(전체 10개에는 나옴). 방금 본 것을 맞힌 것이라 ○△✕는 바꾸지 않음
 const learnKey = w => 'l:' + w;
 const learned = (l, w) => statOf(l.id, learnKey(w)).ok >= 2; // 1 몇 문제 맞힘 · 2 묶음의 문제를 모두 맞힘
 const knewWord = (l, x) => wmarkOf(x.w) === 'o' && !learned(l, x.w);
 const groupCards = (l, g) => [...g.pair, ...g.rest].map(w => l.cards.find(c => c.w === w));
 const groupDone = (l, g) => groupCards(l, g).every(x => learned(l, x.w) || (!lesn?.all && knewWord(l, x)));
-let lesn = null; // 하던 익히기 { id, all ○ 단어도 넣기, g 묶음(없으면 첫 화면), xs 익힐 단어, pages 볼 카드, p, open 0 한자 · 1 발음 · 2 뜻, queue 문제, i, miss, opts, pick }
+const LAST = [['m', '뜻 고르기'], ['r', '발음 고르기'], ['w', '단어 고르기']]; // 전체 10개에서 차례로 푸는 것. 몇 개 끝냈는지는 stats의 l:all에
+const lastParts = l => statOf(l.id, learnKey('all')).ok;
+let lesn = null; // 하던 익히기 { id, all ○ 단어도 넣기, g 묶음(없으면 첫 화면, 3이면 전체 10개), part 전체 10개에서 푸는 것, xs 익힐 단어, pages 볼 카드, p, open 0 한자 · 1 발음 · 2 뜻, queue 문제, i, miss, opts, pick }
 const easyWords = new Map(Object.values(WORDLISTS)[0].items.map(x => [x.w, x]));
 function easyFor(l, x) {
   const k = KINDS[x.w], key = l.id === 'P1-01' || l.id === 'P1-02' ? '사람' : k === '5' || k === '1' ? 'v' : k;
   return shuffle(EASY[key].map(w => easyWords.get(w)).filter(Boolean));
 }
-// 보기 넷: 답 + 짝이 되는 단어 + 익힌 단어 + 쉬운 N5 단어. 처음 묻는 문제(first)는 N5를 둘 넣어서 쉽게
+// 보기 넷: 답 + 짝이 되는 단어 + 같은 묶음이나 이미 익힌 묶음의 단어 + 쉬운 N5 단어. 처음 묻는 문제(first)는 N5를 둘 넣어서 쉽게. 전체 10개에서는 모두 이 과의 단어로 (종류가 같은 말부터)
 function learnOpts(l, x, first) {
   const g = l.groups.find(g => groupCards(l, g).includes(x)), mate = g.pair.includes(x.w) ? l.cards.find(c => c.w !== x.w && g.pair.includes(c.w)) : null;
-  const seen = shuffle(l.cards.filter(c => c !== x && c !== mate && (lesn.xs.includes(c) || learned(l, c.w))));
+  if (lesn.part != null) {
+    const sort = c => ({ s: 'n', 5: 'v', 1: 'v' }[KINDS[c.w]] || KINDS[c.w]), rest = shuffle(l.cards.filter(c => c !== x && c !== mate && !sameMean(c.m, x.m)));
+    return shuffle([x, ...[mate, ...rest.filter(c => sort(c) === sort(x)), ...rest.filter(c => sort(c) !== sort(x))].filter(Boolean).slice(0, 3)]);
+  }
+  const seen = shuffle(l.cards.filter(c => c !== x && c !== mate && (g.pair.includes(c.w) || g.rest.includes(c.w) || learned(l, c.w))));
   const near = [mate, ...seen].filter(Boolean).slice(0, first ? 1 : 2);
   return shuffle([x, ...near, ...easyFor(l, x).slice(0, 3 - near.length)]);
 }
@@ -941,31 +947,38 @@ function spread(done, qs) {
   for (let i = 0; i < 100 && cost(best); i++) { const a = shuffle(qs); if (cost(a) < cost(best)) best = a; }
   return [...done, ...best];
 }
+const askAll = (xs, t, first) => xs.filter(x => 'mw'.includes(t) || READS.has(x.w)).map(x => ({ x, t, first }));
+function startLast(l, part = lastParts(l) % LAST.length) { // 하다 만 것은 다음 것부터
+  const queue = shuffle(askAll(l.cards, LAST[part][0]));
+  Object.assign(lesn, { g: l.groups.length, part, xs: l.cards, pages: [], p: 0, i: 0, miss: [], opts: null, pick: null, queue, n: queue.length, open: null });
+}
 function startGroup(l, i) {
+  if (i === l.groups.length) return startLast(l);
   const g = l.groups[i], xs = groupCards(l, g).filter(x => lesn.all || !knewWord(l, x)), pair = groupCards(l, g).slice(0, 2);
-  const old = l.groups.flatMap((h, j) => (j === i ? [] : groupCards(l, h).filter(x => learned(l, x.w))));
-  const ask = (ys, t, first) => ys.filter(x => 'mw'.includes(t) || READS.has(x.w)).map(x => ({ x, t, first }));
-  const any = x => ({ x, t: shuffle(READS.has(x.w) ? ['m', 'r', 'w', 's'] : ['m', 'w'])[0] }); // 앞 묶음의 단어는 한 문제씩
-  const queue = [ask(xs, 'm', true), ask(xs, 'r', true), [...ask(xs, 'w'), ...ask(xs, 's'), ...old.map(any)]].reduce(spread, []);
-  Object.assign(lesn, { g: i, xs, p: 0, i: 0, miss: [], opts: null, pick: null, queue, n: queue.length,
+  const queue = [askAll(xs, 'm', true), askAll(xs, 'r', true), [...askAll(xs, 'w'), ...askAll(xs, 's')]].reduce(spread, []);
+  Object.assign(lesn, { g: i, part: null, xs, p: 0, i: 0, miss: [], opts: null, pick: null, queue, n: queue.length,
     pages: [...(pair.some(x => xs.includes(x)) ? [pair] : []), ...xs.filter(x => !pair.includes(x)).map(x => [x])], open: null });
 }
 function learnStep(l) {
   const box = $('#wbox'), redraw = () => learnStep(l);
   if (lesn?.id !== l.id) lesn = { id: l.id, all: false, g: null };
-  const s = lesn, known = l.cards.filter(x => knewWord(l, x)).length, next = l.groups.findIndex(g => !groupDone(l, g));
+  const s = lesn, known = l.cards.filter(x => knewWord(l, x)).length, end = l.groups.length, last = s.g === end, parts = lastParts(l);
+  let next = l.groups.findIndex(g => !groupDone(l, g));
+  if (next < 0 && parts < LAST.length && (s.all || known < l.cards.length)) next = end; // 모두 아는 단어면 전체 10개는 안 해도 됨
+  const nameOf = i => (i < 0 ? `다음 단계: ${stepName(l, 2)}` : i < end ? `${i + 1}묶음` : `전체 ${l.cards.length}개`);
   if (s.g === null) { // 첫 화면: 묶음 고르기
-    box.innerHTML = `<p class="guide">새 단어를 세 묶음으로 나눠서 뜻과 발음을 익혀요. 한 번에 한 묶음씩만 해도 돼요.${known && !s.all ? ` ○를 누른 ${known}개는 건너뛰어요.` : ''}</p>
+    box.innerHTML = `<p class="guide">새 단어를 3~4개씩 익히고, 마지막에 ${l.cards.length}개를 모아서 풀어요. 나눠서 해도 돼요.${known && !s.all ? ` ○를 누른 ${known}개는 건너뛰어요.` : ''}</p>
       ${l.groups.map((g, i) => { const cs = groupCards(l, g), none = !s.all && cs.every(x => knewWord(l, x));
         return `<button class="card lg ${groupDone(l, g) ? 'done' : ''}" data-g="${i}" ${none ? 'disabled' : ''}><b>${i + 1}묶음</b><span class="lg-words">${cs.map(x => `<span class="${!s.all && knewWord(l, x) ? 'skip' : ''}">${toRubyHTML(x.w)}</span>`).join('')}</span><small>${none ? '아는 단어' : groupDone(l, g) ? '✓ 익혔어요' : '시작 ›'}</small></button>`; }).join('')}
+      <button class="card lg ${parts >= LAST.length ? 'done' : ''}" data-g="${end}"><b>전체</b><span class="lg-all">${l.cards.length}개 모아서 풀기<small>${LAST.map(([, name], i) => `${i < parts ? '✓ ' : ''}${name.split(' ')[0]}`).join(' → ')}</small></span><small>${parts >= LAST.length ? '✓ 끝냈어요' : parts ? '이어서 ›' : '시작 ›'}</small></button>
       ${known || s.all ? `<button class="chip ${s.all ? 'on' : ''}" id="lgAll" aria-pressed="${s.all}">${s.all ? '✓ ' : ''}○를 누른 단어도 함께 익히기</button>` : ''}
-      <button class="btn primary wide" id="lgGo">${next < 0 ? `${stepName(l, 2)} →` : `${next + 1}묶음 시작 →`}</button>`;
+      <button class="btn primary wide" id="lgGo">${nameOf(next)}${next < 0 ? '' : next === end && parts ? ' 이어서' : ' 시작'} →</button>`;
     $$('[data-g]', box).forEach(b => b.onclick = () => { startGroup(l, Number(b.dataset.g)); redraw(); });
     if ($('#lgAll')) $('#lgAll').onclick = () => { s.all = !s.all; redraw(); };
     $('#lgGo').onclick = () => { if (next < 0) return go(`lesson/${l.id}/2`); startGroup(l, next); redraw(); };
     return;
   }
-  const leave = '<button class="btn ghost tiny" id="lgList">묶음 목록</button>', top = t => `<div class="deck-top"><span><b>${s.g + 1}묶음</b> · ${t}</span>${leave}</div>`;
+  const leave = '<button class="btn ghost tiny" id="lgList">묶음 목록</button>', top = t => `<div class="deck-top"><span><b>${nameOf(s.g)}</b> · ${t}</span>${leave}</div>`;
   const bindTop = () => { $('#lgList').onclick = () => { s.g = null; redraw(); }; };
   if (s.p < s.pages.length) { // 보기: 짝은 나란히
     const xs = s.pages[s.p], pair = xs.length > 1, hasKanji = xs.some(x => /[一-鿿々]/.test(toSurface(x.w))), hear = () => say(xs.map(vocabSay).join('、'));
@@ -986,9 +999,18 @@ function learnStep(l) {
     return $('#lpGo').scrollIntoView({ block: 'nearest' });
   }
   const q = s.queue[s.i];
+  if (!q && last) { // 전체 10개에서 하나 끝
+    const more = s.part + 1 < LAST.length, name = LAST[s.part][1];
+    box.innerHTML = `${top('끝')}<div class="card center"><div class="big-emoji">${s.miss.length ? '👏' : '🎉'}</div><h2>${name} 끝!</h2><p class="muted">${s.n}개 중 ${s.n - s.miss.length}개를 한 번에 맞혔어요${more ? '' : '<br>이제 문장으로 연습해요'}</p>
+      <div class="row center"><button class="btn primary" id="lgNext">${more ? LAST[s.part + 1][1] : nameOf(-1)} →</button><button class="btn" id="lgAgain">다시 풀기</button></div></div>${missedWordsHTML(s.miss.map(x => [x, 'x']))}`;
+    bindTop();
+    $('#lgNext').onclick = () => { if (!more) { s.g = null; return go(`lesson/${l.id}/2`); } startLast(l, s.part + 1); redraw(); scrollTo(0, 0); };
+    $('#lgAgain').onclick = () => { startLast(l, s.part); redraw(); scrollTo(0, 0); };
+    return;
+  }
   if (!q) { // 한 묶음 끝
     box.innerHTML = `${top('끝')}<div class="card center"><div class="big-emoji">${s.miss.length ? '👏' : '🎉'}</div><h2>${s.g + 1}묶음 끝!</h2><p class="muted">단어 ${s.xs.length}개를 익혔어요${next < 0 ? '<br>이제 문장으로 연습해요' : '<br>여기서 쉬었다가 다음에 이어서 해도 돼요'}</p>
-      <div class="row center"><button class="btn primary" id="lgNext">${next < 0 ? stepName(l, 2) : `${next + 1}묶음`} →</button><button class="btn" id="lgAgain">이 묶음 다시</button></div></div>${missedWordsHTML(s.miss.map(x => [x, 'x']))}`;
+      <div class="row center"><button class="btn primary" id="lgNext">${nameOf(next)} →</button><button class="btn" id="lgAgain">이 묶음 다시</button></div></div>${missedWordsHTML(s.miss.map(x => [x, 'x']))}`;
     bindTop();
     $('#lgNext').onclick = () => { if (next < 0) { s.g = null; return go(`lesson/${l.id}/2`); } startGroup(l, next); redraw(); };
     $('#lgAgain').onclick = () => { startGroup(l, s.g); redraw(); };
@@ -997,7 +1019,7 @@ function learnStep(l) {
   const x = q.x, mean = q.t === 'm', read = 'rs'.includes(q.t), sent = q.t === 'r' ? READS.get(x.w).sents[q.first ? 0 : 1] : null, opts = s.opts ??= (read ? readOpts : learnOpts)(l, x, q.first, sent?.jp.w), pick = s.pick, ok = pick?.w === x.w;
   const label = o => (read ? `<span class="jp">${o.r}</span>` : mean ? escapeHTML(o.m) : `<span class="jp">${toRubyHTML(o.w)}</span>`);
   const more = o => (read ? (o.x ? `${escapeHTML(toSurface(o.x.w))} ${escapeHTML(o.x.m)}` : '') : mean ? toRubyHTML(o.w) : escapeHTML(o.m)); // 고른 뒤 보기 아래에. 발음은 그렇게 읽는 단어가 있을 때만
-  box.innerHTML = `${top(`${s.i < s.n ? '문제' : '틀린 문제 다시'} ${s.i < s.n ? s.i + 1 : s.i - s.n + 1} / ${s.i < s.n ? s.n : s.queue.length - s.n}`)}<div class="progress"><div style="width:${(s.pages.length + s.i + (pick ? 1 : 0)) / (s.pages.length + s.queue.length) * 100}%"></div></div>
+  box.innerHTML = `${top(`${s.i >= s.n ? '틀린 문제 다시' : last ? LAST[s.part][1] : '문제'} ${s.i < s.n ? s.i + 1 : s.i - s.n + 1} / ${s.i < s.n ? s.n : s.queue.length - s.n}`)}<div class="progress"><div style="width:${(s.pages.length + s.i + (pick ? 1 : 0)) / (s.pages.length + s.queue.length) * 100}%"></div></div>
     <p class="guide">${{ m: '이 단어의 뜻을 고르세요.', r: '밑줄 친 말의 발음을 고르세요.', w: '이 뜻의 단어를 고르세요.', s: '이 뜻의 단어는 어떻게 읽나요?' }[q.t]}</p>
     <div class="card bq ${pick ? 'done' : ''}">${sent ? `<div class="jp">${toRubyHTML(sent.jp.a)}<span class="bq-word">${toRubyHTML(sent.jp.w)}</span>${toRubyHTML(sent.jp.b)}</div><div class="bq-ko lr-ko">${escapeHTML(sent.ko)}</div>`
         : `<div class="lq">${mean ? `<span class="jp">${toRubyHTML(x.w)}</span>` : escapeHTML(x.m)}</div>`}
@@ -1014,9 +1036,11 @@ function learnStep(l) {
   }
   $$('[data-o]', box).forEach(b => b.onclick = () => {
     s.pick = opts[b.dataset.o];
-    const right = s.pick.w === x.w, e = (store.stats[l.id] ??= {})[learnKey(x.w)] ??= { n: 0, ok: 0 };
+    const right = s.pick.w === x.w, e = (store.stats[l.id] ??= {})[learnKey(last ? 'all' : x.w)] ??= { n: 0, ok: 0 };
     if (!right) { s.queue.push({ x, t: q.t }); if (!s.miss.includes(x)) s.miss.push(x); }
-    e.n++; if (right) e.ok = Math.max(e.ok, s.queue.slice(s.i + 1).some(v => v.x === x) ? 1 : 2); // 이 단어의 남은 문제가 없으면 익힌 것
+    e.n++;
+    if (right && !last) e.ok = Math.max(e.ok, s.queue.slice(s.i + 1).some(v => v.x === x) ? 1 : 2); // 이 단어의 남은 문제가 없으면 익힌 것
+    if (right && last && s.i + 1 === s.queue.length) e.ok = Math.max(e.ok, s.part + 1);
     logDay(store.days, 'W-' + l.id, x.w, right ? 'ok' : 'ng'); save(); redraw(); hear();
   });
 }

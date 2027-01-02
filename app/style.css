@@ -451,7 +451,7 @@ details.summary > summary { cursor: pointer; padding: 2px 0; }
 
 /* 40차: 단어 수업의 익히기 (3~4개씩 보고 바로 쉬운 문제) */
 .lg { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; width: 100%; margin: 8px 0; font: inherit; text-align: left; color: var(--ink); cursor: pointer; } .lg small { color: var(--muted); white-space: nowrap; } .lg.done small { color: var(--ok); font-weight: 700; } .lg:disabled { opacity: .6; cursor: default; }
-.lg-words { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 1.1rem; line-height: 1.9; } .lg-words .skip { opacity: .4; } #lgAll { margin: 4px 0 10px; } #lgAll.on { background: var(--primary); color: var(--bg); border-color: var(--primary); }
+.lg-words { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 1.1rem; line-height: 1.9; } .lg-words .skip { opacity: .4; } .lg-all { font-size: 1.05rem; } .lg .lg-all small { display: block; margin-top: 2px; white-space: normal; word-break: keep-all; font-weight: 400; color: var(--muted); } #lgAll { margin: 4px 0 10px; } #lgAll.on { background: var(--primary); color: var(--bg); border-color: var(--primary); }
 .deck-top #lgList { padding: 2px 8px; font-size: .85rem; }
 .lp { display: grid; gap: 14px; min-height: 250px; align-content: center; cursor: pointer; } .lp.pair { grid-template-columns: 1fr 1fr; } .lp.o2 { cursor: auto; } .lp-more { grid-column: 1 / -1; }
 .lp-one { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; } .lp .f-word { font-size: 2.1rem; line-height: 1.7; } .lp .f-word rt { font-size: .42em; } .lp .f-mean { font-size: 1.1rem; color: var(--accent); word-break: keep-all; }
